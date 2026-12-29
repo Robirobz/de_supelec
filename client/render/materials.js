@@ -66,6 +66,14 @@ Object.assign(PHOTO, {
   grass: { id: 'grass', size: 256, tint: [1, 1, 1], normal: 0.6, spec: 0.02 },
 });
 
+// Weight room.
+Object.assign(PHOTO, {
+  muscu_mat: { id: 'Concrete034', size: 96, tint: [0.12, 0.12, 0.13], normal: 0.6, spec: 0.1 },
+  muscu_steel: { id: 'PaintedPlaster017', size: 64, tint: [0.82, 0.83, 0.82], normal: 0.05, spec: 0.7 },
+  muscu_iron: { id: 'Metal032', size: 48, tint: [0.13, 0.13, 0.14], normal: 0.6, spec: 0.8 },
+  muscu_vinyl: { id: 'PaintedPlaster017', size: 48, tint: [0.36, 0.05, 0.05], normal: 0.15, spec: 0.5 },
+});
+
 const loader = new THREE.TextureLoader();
 const cache = new Map();
 let maxSize = Infinity;

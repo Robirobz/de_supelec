@@ -80,6 +80,22 @@ test('the library and the Janet theatre are open, from the blue hall and from th
   near(stroll(...fromGallery.toReversed()), 237);
 });
 
+test('under the library: the weight room from the middle of the gym, the corridor to the five classrooms and back to the gym', () => {
+  const gym = [-500, 2424, 54];
+  near(stroll(gym, [-680, 2424, 55], [-835, 2424, 55], [-835, 2390, 55], [-680, 2380, 55]), 17);
+  near(stroll([-680, 2380, 55], [-680, 2424, 55], gym), 16);
+  const corridor = [[-500, 2180, 54], [-690, 2255, 54], [-820, 2255, 54], [-950, 2300, 54], [-950, 3510, 54], [-700, 3510, 54], [-540, 3500, 54]];
+  near(stroll(...corridor), 16);
+  near(stroll(...corridor.toReversed()), 16);
+  // doors: 52 units from the board, which hangs on the south wall of even rooms and on the north wall of odd ones
+  for (let k = 0; k < 5; k++) {
+    const a = 2336 + k * 327, door = k % 2 ? a + 259 : a + 52, aisle = k % 2 ? a + 25 : a + 286;
+    const way = [[-950, door, 54], [-1110, door, 54], [-1110, aisle, 54], [-1460, aisle, 54]];
+    near(stroll(...way), 16);
+    near(stroll(...way.toReversed()), 16);
+  }
+});
+
 test('behind the counter of the pizza stand, through the gap on its right', () => {
   const way = [[49, -1300, 274], [17, -1150, 274], [17, -1040, 274], [-60, -920, 274], [-250, -920, 274]];
   near(stroll(...way), 237);

@@ -278,6 +278,7 @@ $('nameInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') conne
 function resetGameState() {
   for (const b of S.bodies.values()) scene.remove(b.model.root);
   S.bodies.clear();
+  if (S.ownBody) { scene.remove(S.ownBody.model.root); S.ownBody = null; }
   for (const c of S.corpses) scene.remove(c.root);
   S.corpses = [];
   for (const it of S.items.values()) scene.remove(it);
@@ -1374,6 +1375,29 @@ function updateBodies(dt) {
   }
 }
 
+// The player's own body, shown by mirrors only.
+function updateOwnBody(dt) {
+  const w = S.worldRenderer, st = S.pred, own = S.ownBody;
+  w.reflected = null;
+  if (own) own.model.root.visible = false;
+  if (!w.mirror.visible || !S.alive || !st || !S.renderOrigin || !assetsReady()) return;
+  if (!own || own.team !== S.team) {
+    if (own) scene.remove(own.model.root);
+    S.ownBody = { model: new CharacterModel(S.team), team: S.team };
+    S.ownBody.model.root.visible = false;
+    scene.add(S.ownBody.model.root);
+  }
+  const m = S.ownBody.model, snap = S.snaps.length ? S.snaps[S.snaps.length - 1].bodies.get(S.myId) : null;
+  const flags = snap ? snap[6] : 0, ducked = (flags & 1) === 1, o = S.renderOrigin;
+  q2t([o[0], o[1], o[2] - (ducked ? 18 : 36)], m.root.position);
+  m.root.rotation.y = (S.yaw - 90) * DEG;
+  m.setWeapon(st.weapon, (flags & 512) !== 0);
+  m.bombPack.visible = (flags & 64) !== 0 && st.weapon !== 'c4';
+  m.kitPack.visible = (flags & 256) !== 0;
+  m.pose(ducked ? 1 : Math.max(0, Math.min(1, (28 - st.viewOfs) / 16)), Math.hypot(st.velocity[0], st.velocity[1]), dt, S.pitch, st.onground !== -1, flags);
+  w.reflected = m.root;
+}
+
 function spawnCorpse(id) {
   const b = S.bodies.get(id);
   let pos = null, yaw = b ? b.yaw : 0;
@@ -1696,7 +1720,8 @@ function frame(now) {
     updateBomb(now);
     updateCamera(now, alpha, dt);
     effects.update(dt);
-    S.worldRenderer.update(camera);
+    S.worldRenderer.update(camera, settings.quality === 'high');
+    updateOwnBody(dt);
     if (S.connected) updateHud(now);
 
     // view model

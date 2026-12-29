@@ -269,6 +269,8 @@ Game coordinates, usable as they are with `walk()`, in this direction only: walk
 |---|---|
 | T spawn to CT spawns | `WEST` and `EAST` above. Windows have to be broken |
 | T spawn to site A | `[896,3488] [-96,3456] [-96,3264] [175,3260] [175,3365] [-60,3365] [-128,3456] [-384,3456] [-384,2720] [32,2304]` |
+| T spawn to the weight room | `[896,3488] [-96,3456] [-96,3264] [175,3260] [175,3365] [-60,3365] [-128,3456] [-384,3456] [-440,3300] [-480,2424] [-680,2424] [-835,2424]` |
+| West CT spawns to the classrooms, then to the gym | `[-1024,-224] [-1040,512] [-1008,528] [-816,896] [-96,848] [-96,1088] [0,1088] [0,880] [-496,896] [-496,2048] [-560,2080] [-672,2240] [-768,2256] [-950,2300] [-950,2388] [-1110,2388] [-950,2388] [-950,3510] [-700,3510] [-540,3500]` |
 | West CT spawns to site B | `[-1024,-704] [-1010,-1175] [-1100,-1138] [-1220,-1130] [-1225,-1227] [-1400,-1227] [-1450,-1280] [-1450,-1420]`. Follows the aisle between the tables |
 
 To plant: stand on the site as the bomb carrier, press `Digit5`, wait a second, hold the left button for 3 s. To defuse: aim at the bomb and hold `KeyE` for 10 s, or 5 s with the kit.
