@@ -2,6 +2,7 @@
 // grouped per material. Brush entities get their own meshes (breakable glass can disappear).
 
 import * as THREE from '/vendor/three.module.js';
+import { Reflector } from '/vendor/jsm/objects/Reflector.js';
 import { FACE_INTS, FACE_FLOATS } from '/shared/mapdata.js';
 import { generateTexture, isSky, baseTextureName, drawSupelecLogo, drawMural, drawPizza, LOGO_ASPECT } from './textures.js';
 import { PHOTO, photoMaterial, FLOOR_Z, STOREY } from './materials.js';
@@ -26,6 +27,9 @@ const OVEN = { x: -128, y: -980, z: 284, belt: 112, body: 56, speed: 9, gap: 56 
 // Wall panel of the hall that carried the mural (the map's own dark panel): x range, plane y, z range.
 const MURAL = { x: [64, 439], y: -1098, z: [237, 378] };
 const GYM = { courtY0: 1148, courtY1: 3200, floor: 16 };
+// Mirror of the weight room: x and z ranges, plane y, and the only opening it is seen through from outside:
+// the room's depth (up to the gym wall) and the y range of its door.
+const MIRROR = { x: [-850, -650], z: [34, 150], y: 2338, room: [-869, -630, 2640], door: [2396, 2452], reach: 900 };
 // Room with the blue walls: one continuous neon frame hangs over it. x0, y0, x1, y1, height.
 const NEON_FRAME = [-1331, 634, -875, 1148, 386];
 
@@ -356,6 +360,7 @@ export class WorldRenderer {
     this.addMural();
     this.addPizzaOven();
     this.addCourtLines();
+    this.addMirror();
   }
 
   // The map lights its corridors with point lights but has no visible fixtures: hang a fluorescent
@@ -456,6 +461,40 @@ export class WorldRenderer {
     this.group.add(new THREE.Mesh(g, mat));
   }
 
+  // A true reflection, drawn only when the camera can see the mirror: it costs a second pass over the scene.
+  addMirror() {
+    const w = MIRROR.x[1] - MIRROR.x[0], h = MIRROR.z[1] - MIRROR.z[0];
+    const shader = {
+      uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
+      vertexShader: 'uniform mat4 textureMatrix; varying vec4 vUv; void main() { vUv = textureMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D tDiffuse; varying vec4 vUv; void main() { gl_FragColor = vec4(texture2DProj(tDiffuse, vUv).rgb * vec3(0.86, 0.9, 0.89), 1.0); }',
+    };
+    const m = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 1024, textureHeight: 640, clipBias: 0.001, shader });
+    q2t([(MIRROR.x[0] + MIRROR.x[1]) / 2, MIRROR.y + 0.2, (MIRROR.z[0] + MIRROR.z[1]) / 2], m.position);
+    m.rotation.y = Math.PI; // a plane faces +z, i.e. the map's -y: turn it to the room
+    const reflect = m.onBeforeRender;
+    m.onBeforeRender = (...args) => {
+      const self = this.reflected;
+      if (self) self.visible = true;
+      reflect(...args);
+      if (self) self.visible = false;
+    };
+    m.visible = false;
+    this.group.add(m);
+    this.mirror = m;
+    this.reflected = null; // the player's own body, drawn in the mirror alone
+  }
+
+  seesMirror(camera) {
+    const x = camera.position.x, y = -camera.position.z, { room, door } = MIRROR;
+    if (y < MIRROR.y || x < room[0] || camera.position.y > 200) return false;
+    if (x <= room[1]) return y < room[2];
+    if (x > room[1] + MIRROR.reach) return false;
+    // from the gym: does a line to the mirror go through the door?
+    const at = MIRROR.x.map((mx) => MIRROR.y + (y - MIRROR.y) * (room[1] - mx) / (x - mx));
+    return Math.max(...at) > door[0] && Math.min(...at) < door[1];
+  }
+
   addMural() {
     const w = MURAL.x[1] - MURAL.x[0], h = MURAL.z[1] - MURAL.z[0];
     const cv = document.createElement('canvas');
@@ -517,7 +556,8 @@ export class WorldRenderer {
     if (m) m.visible = !broken;
   }
 
-  update(camera) {
+  update(camera, high = true) {
+    this.mirror.visible = high && this.seesMirror(camera);
     this.skyUniforms.camPos.value.copy(camera.position);
     this.runOven(performance.now() / 1000);
   }

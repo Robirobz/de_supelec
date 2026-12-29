@@ -88,5 +88,11 @@
   "sign_janet": {"size": [384, 72]},
   "sign_mesny": {"size": [384, 72]},
   "sign_boucherot": {"size": [384, 72]},
-  "sign_ferrie": {"size": [384, 72]}
+  "sign_ferrie": {"size": [384, 72]},
+  "sign_muscu": {"size": [384, 72]},
+  "mirror": {"size": [200, 116]},
+  "muscu_mat": {"size": [64, 64], "reflect": [0.08, 0.08, 0.08]},
+  "muscu_steel": {"size": [64, 64]},
+  "muscu_iron": {"size": [64, 64], "reflect": [0.05, 0.05, 0.05]},
+  "muscu_vinyl": {"size": [64, 64], "reflect": [0.2, 0.03, 0.03]}
 }

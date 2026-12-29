@@ -507,6 +507,14 @@ G.plate = (ctx, w, h, text) => {
   ctx.fillText(text, w / 2, h * 0.53);
   ctx.textAlign = 'left';
 };
+// Mirror as shown in low quality; in high quality world.js lays a real reflection over it.
+G.mirror = (ctx, w, h) => {
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  [['0', '#8d9698'], ['0.35', '#b3bbbc'], ['0.5', '#9aa3a5'], ['0.62', '#bcc4c4'], ['1', '#868f92']].forEach(([o, c]) => g.addColorStop(Number(o), c));
+  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(60,68,70,0.5)'; // joints between the panes
+  for (const x of [1 / 3, 2 / 3]) ctx.fillRect(w * x - w * 0.001, 0, w * 0.002, h);
+};
 // Board above the pizza stand.
 G.menu = (ctx, w, h) => {
   ctx.fillStyle = '#26302c'; ctx.fillRect(0, 0, w, h);
@@ -843,6 +851,8 @@ const MAP = {
   sign_mesny: (c, w, h) => G.plate(c, w, h, 'Amphi Mesny'),
   sign_boucherot: (c, w, h) => G.plate(c, w, h, 'Amphi Boucherot'),
   sign_ferrie: (c, w, h) => G.plate(c, w, h, 'Amphi Ferrié'),
+  sign_muscu: (c, w, h) => G.plate(c, w, h, 'Musculation'),
+  mirror: (c, w, h) => G.mirror(c, w, h),
   ru: (c, w, h) => G.signRU(c, w, h),
   logo: (c, w, h, s) => G.signLogo(c, w, h, s, false),
   logoblak: (c, w, h, s) => G.signLogo(c, w, h, s, true),
