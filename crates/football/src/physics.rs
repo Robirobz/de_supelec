@@ -1,4 +1,5 @@
 //! How the ball and the bodies move.
+use crate::play::{LANDED, RISING};
 use crate::*;
 
 const GRAVITY: f32 = 9.81;
@@ -125,11 +126,21 @@ impl Match {
     fn carry(&mut self, p: usize) {
         let pl = self.players[p];
         let f = V2::angle(pl.face);
-        let b = &mut self.ball;
-        if pl.act == Act::Hold {
-            b.pos = pl.pos + f * 0.32;
-            b.z = 1.05;
-            b.vel = pl.vel;
+        if matches!(pl.act, Act::Hold | Act::Dive) {
+            // in the hands: at the end of the arms in a dive, against the chest once standing, and never there at once
+            let smooth = |from: f32, to: f32| {
+                let k = ((pl.act_t - from) / (to - from)).clamp(0.0, 1.0);
+                k * k * (3.0 - 2.0 * k)
+            };
+            let (down, up) = if pl.act == Act::Dive { (smooth(0.25, LANDED), smooth(RISING, 1.15)) } else { (1.0, 1.0) };
+            let at = (pl.act_dir * (0.85 - 0.3 * down)).mix(f * 0.32, up);
+            let z = pl.act_z + (0.24 - pl.act_z) * down;
+            let b = &mut self.ball;
+            b.pos += pl.vel * DT;
+            b.pos += (pl.pos + at - b.pos) * 0.2;
+            b.z += (z + (1.05 - z) * up - b.z) * 0.2;
+            (b.vel, b.vz) = (pl.vel, 0.0);
+            self.keep_in(p);
             return;
         }
         if let Some((at, z)) = self.trick_ball(p) {

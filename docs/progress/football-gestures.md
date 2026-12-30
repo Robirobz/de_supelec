@@ -1,11 +1,11 @@
 ---
 title: Football: saves, slides and falls that look like the real thing
-status: ready
+status: in-progress
 priority: P1
 domain: graphics
 gpu: no
 assignee: Robirobz
-files: client/football/stage.js, crates/football/src/play.rs, crates/football/src/tests.rs, client/football/match.wasm, tools/check/scenarios.mjs
+files: client/football/gestures.js, client/football/stage.js, client/football/floor.js, client/football/effects.js, crates/football/src/play.rs, crates/football/src/tests.rs, client/football/match.wasm, tools/check/scenarios.mjs
 ---
 
 Asked by Justin, a collaborator, on 2026-12-30, after playing: « Le goal bug dès qu'il fait un arrêt. Quand les joueurs font un tacle ils ne sont plus visibles près du sol. » Robin's agent has it.
@@ -33,7 +33,19 @@ A goalkeeper who dives, lands with the ball, gets up and throws it. A slide wher
 
 ## Where it stands
 
-Not started. What was found on 2026-12-30 by reading the code and by putting ten players in each gesture, in medium quality, on an emulated phone:
+Done, to be judged and merged. A real phone has to confirm it.
+
+- **The goalkeeper, reproduced** online and on `dev` by the new test of `crates/football`: in the step where the ball is caught, it jumps by 0.68 m to the chest, and the dive is over. Now the dive goes to its end: the ball stays in the hands, they land with it (0.6 s), get up (0.75 to 1.2 s), then throw it. Nobody can take it meanwhile. A dive lasts 1.2 s instead of 0.95.
+- **As fair as before**, over 1,500 matches of the computer against itself: 47.8% of the shots saved before and after, 4.31 then 4.34 goals a match. Alone at 7 metres, 3,000 times: 68.0% of goals before and after. The rules and the length of a slide did not change.
+- **The slides** were put before the camera of the version online and of `dev`, in low, medium and high quality, in the middle and in a corner: nobody is cut away. Two things hid them. The legs went away from the camera under a body leaning back on nothing. And what is painted on the floor (the lines, the shadows, the ring of the player) was pulled towards the eye so much that it was drawn over everything lower than 4 cm, 8 cm when the picture of a phone is at half its size: it no longer is.
+- **The poses** are in `client/football/gestures.js`: a few poses at given times for each gesture, around the hips. The height is not written: it comes from the lowest point of the skin, so a new pose cannot sink or float. The arms of a goalkeeper follow the ball.
+- **`npm run check -- --only scenarios:gestures`** plays each gesture before the camera with several bodies and measures every vertex in every frame: at most 2.5 cm under the floor (1.2 measured), nothing that hangs, the hips low when lying, the hands on the ball, no joint that jumps. The code of before fails it.
+
+![The gestures now](img/football-gestures-after.webp)
+
+## What was found first
+
+Found on 2026-12-30 by reading the code and by putting ten players in each gesture, in medium quality, on an emulated phone:
 
 - **The goalkeeper, probable cause.** `save()` in `crates/football/src/play.rs` calls `self.act(p, Act::Hold, V2::ZERO)` as soon as the ball is caught, so the dive stops in the middle, after 0.1 to 0.4 s. The page (`Body.draw` in `client/football/stage.js`) then brings a body stretched out in the air back on its feet in about 0.1 s, and the ball goes from the ends of the arms to the chest, 1.05 m high, in one step (`carry()` in `play.rs`). Read in the code, not yet watched in a match.
 - **The dive** turns the whole body by 77 degrees around the feet, arms spread like a cross, and nothing brings the hands to the ball.

@@ -129,7 +129,7 @@ export class Bits {
 // ---- marks on the floor. kind 0: the player one is, with the way they face; 1: whom the ball would go to; 2: a wave that opens
 export function mark(kind, color) {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(2.4 * U, 2.4 * U).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-    ...glow, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -100,
+    ...glow,
     defines: { KIND: kind }, uniforms: { color: { value: new THREE.Color(color) }, time: { value: 0 } },
     vertexShader: 'varying vec2 p; void main() { p = vec2(position.x, -position.z) / 48.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: /* glsl */`

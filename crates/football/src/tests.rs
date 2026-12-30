@@ -393,3 +393,56 @@ fn someone_who_stands_still_with_the_ball_ends_up_losing_it() {
     println!("kept standing still: {:.1} s half of the time, {:.1} s at most", kept[30], kept[59]);
     assert!(kept[30] < 5.0 && kept[59] < 20.0, "{kept:?}");
 }
+
+/// A goalkeeper who catches the ball in a dive goes on diving, lands with it and gets up: neither the body nor the ball jumps.
+#[test]
+fn a_save_in_a_dive_goes_to_its_end_with_the_ball_in_the_hands() {
+    let mut seen = 0;
+    for seed in 0..60 {
+        let mut m = live(seed * 11 + 1);
+        scene(&mut m, &[(5, V2(19.3, 0.0))]);
+        let y = if seed % 2 == 0 { 1.1 } else { -1.1 };
+        let speed = 13.0;
+        let from = V2(12.0, 0.0);
+        let t = 7.3 / speed;
+        let vel = V2(speed, y / t);
+        let z = 0.3 + (seed % 5) as f32 * 0.3;
+        let vz = crate::physics::rise(BALL_R, z, t);
+        m.ball = Ball { pos: from, z: BALL_R, vel, vz, owner: None, touched: 4, target: None, shot: true, loose: 1.0, ..m.ball };
+        let (mut diving, mut ball, mut body) = (false, (m.ball.pos, m.ball.z), m.players[5].pos);
+        while m.ball.owner.is_none() && m.ball.loose < 2.5 && m.phase == Phase::Play {
+            diving = m.players[5].act == Act::Dive;
+            (ball, body) = ((m.ball.pos, m.ball.z), m.players[5].pos);
+            m.step();
+        }
+        if m.ball.owner != Some(5) || !diving {
+            continue; // a goal, pushed away, or caught standing
+        }
+        seen += 1;
+        let (mut low, mut acts, mut time) = (9.0f32, vec![Act::Dive], 0.0);
+        // from the step before the ball was caught: a shot moves by 0.22 m in one step
+        while m.ball.owner == Some(5) {
+            let pl = m.players[5];
+            let moved = m.ball.pos.dist(ball.0).hypot(m.ball.z - ball.1);
+            assert!(moved < 0.3, "seed {seed}: the ball jumps {moved} m in {:?} at {}", pl.act, pl.act_t);
+            assert!(pl.pos.dist(body) < 0.13, "seed {seed}: the body jumps");
+            assert!(m.ball.pos.dist(pl.pos).hypot(m.ball.z - 0.9) < 1.35, "within the reach of the arms");
+            (ball, body, low) = ((m.ball.pos, m.ball.z), pl.pos, low.min(m.ball.z));
+            if acts.last() != Some(&pl.act) {
+                acts.push(pl.act);
+            }
+            time += DT;
+            // somebody who comes for it gets nothing: it is in the hands
+            m.players[4].pos = pl.pos + V2(-0.7, 0.0);
+            m.tackle(4, Input::default(), false);
+            m.step();
+        }
+        assert_eq!(acts, [Act::Dive, Act::Hold], "seed {seed}: down, then up with the ball");
+        assert!(low < 0.35, "seed {seed}: it lands with the ball");
+        assert!(ball.1 > 0.95, "seed {seed}: standing when it leaves the hands, at {}", ball.1);
+        assert!((0.9..3.0).contains(&time), "seed {seed}: {time} s");
+        assert!(matches!(m.players[5].act, Act::Kick), "and it is thrown to somebody");
+    }
+    println!("{seen} saves in a dive out of 60");
+    assert!(seen > 12, "{seen}");
+}

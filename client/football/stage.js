@@ -6,6 +6,7 @@ import { dressBody } from '../render/evening.js';
 import { BALL_LOOKS, ball, canvas, dressPlayer } from './kit.js';
 import { Bits, PAPER, Wake, arrow, mark, target } from './effects.js';
 import { Floor, PITCH } from './floor.js';
+import { Gesture, holdBall, onGround } from './gestures.js';
 import { ACT, PHASE } from './match.js';
 
 const { unit: U } = PITCH, DEG = Math.PI / 180;
@@ -67,7 +68,7 @@ function nameTag(text, color) {
   return s;
 }
 
-const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion(), q0 = new THREE.Quaternion(), lying = new THREE.Quaternion();
+const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion(), q0 = new THREE.Quaternion(), lying = new THREE.Quaternion(), reached = new THREE.Vector3();
 
 class Body {
   constructor(p, look) {
@@ -83,21 +84,48 @@ class Body {
     this.root.add(this.tilt, this.spot = footShadow());
     this.face = null;
     this.lie = new THREE.Quaternion(); this.up = 0;
+    this.gesture = new Gesture(); this.grip = new THREE.Vector3(); this.axis = new THREE.Vector3(); this.arms = 0;
+    this.kept = new Map(); // the bones turned in the last picture, as they were before
   }
+
+  // Three.js writes a bone again only when its clip moves it: without this, what one adds to a still one would add up.
+  keep(bone) { if (!this.kept.has(bone)) this.kept.set(bone, bone.quaternion.clone()); }
 
   // Turns a bone, in the space of the model: right, up, towards the back.
   bend(bone, axis, angle) {
     const { model: m } = this, b = m.bones[bone];
+    this.keep(b);
     m.setTurn(b, q.setFromAxisAngle(axis, angle).multiply(m.turnOf(b, q0)).clone());
   }
 
+  // The hands of a goalkeeper: on the ball they have, or stretched towards where the dive goes and the ball that comes.
+  reach(s, dt, ball, owner) {
+    const mine = owner === this.p, hands = s.act === ACT.HOLD && mine || s.act === ACT.DIVE && (mine || s.t < 0.55);
+    this.arms += ((hands ? 1 : 0) - this.arms) * (1 - Math.exp(-dt * 20));
+    if (this.arms < 0.02) { this.axis.set(0, 0, 0); return; }
+    if (hands) {
+      place(ball.x, ball.y, ball.z + 0.11 * (BALL_LOOKS - 1), this.grip);
+      if (!mine) {
+        const side = -Math.sign(s.right * Math.cos(s.face)) || 1; // along the goal line
+        const near = Math.max(0, Math.min(1, 1.6 - Math.hypot(ball.x - s.x, ball.y - s.y - side * 0.5)));
+        this.grip.lerp(place(s.x + 0.1 * Math.cos(s.face), s.y + side * 0.95, Math.max(0.3, s.extra * (1 - Math.max(0, s.t - 0.3) * 2)), reached), 1 - near);
+      }
+      this.root.updateMatrixWorld(true);
+      this.model.root.worldToLocal(this.root.parent.localToWorld(this.grip));
+    }
+    for (const part of ['UpperArm', 'Forearm', 'Hand']) for (const side of ['L_', 'R_']) this.keep(this.model.bones[side + part]);
+    holdBall(this.model, this.grip, 0.11 * U * BALL_LOOKS, this.arms, Math.min(1, Math.abs(this.gesture.now.lie[2])), this.axis, dt * 9);
+  }
+
   // cheer: their team has just scored
-  draw(s, dt, cheer) {
+  draw(s, dt, cheer, ball, owner) {
     const deg = s.face / DEG;
     this.face = this.face === null ? deg : this.face + ((((deg - this.face) % 360) + 540) % 360 - 180) * (1 - Math.exp(-dt * 20));
     place(s.x, s.y, 0, this.root.position);
     this.root.rotation.y = (this.face - 90) * DEG;
-    const { act, t } = s, still = act === ACT.SLIDE || act === ACT.FALL || act === ACT.DIVE;
+    for (const [bone, was] of this.kept) bone.quaternion.copy(was);
+    this.kept.clear();
+    const { act, t } = s, still = onGround(act);
     const step = this.model.stroll(0, still ? [0, 0] : [s.vx * U, s.vy * U], this.face, this.face, 0, dt, true);
     const want = lying.identity(); // not q, which `bend` uses
     let up = 0, spin = 0;
@@ -107,22 +135,6 @@ class Body {
     } else if (act === ACT.TACKLE) {
       const k = Math.sin(Math.min(1, t / 0.5) * Math.PI);
       this.bend('R_Thigh', X, 0.95 * k); this.bend('L_Calf', X, -0.5 * k); this.bend('Spine1', X, -0.3 * k);
-    } else if (act === ACT.SLIDE) {
-      const k = t < 0.7 ? 1 : Math.max(0, 1 - (t - 0.7) / 0.35);
-      this.bend('L_Calf', X, -1.3 * k); this.bend('L_Thigh', X, 0.5 * k); this.bend('Spine1', X, -0.5 * k);
-      want.setFromAxisAngle(X, 1.25 * k); up = 5 * k;
-    } else if (act === ACT.FALL) {
-      const k = t < 0.65 ? 1 : Math.max(0, 1 - (t - 0.65) / 0.35);
-      this.bend('L_UpperArm', X, 1.6 * k); this.bend('R_UpperArm', X, 1.6 * k);
-      want.setFromAxisAngle(X, -1.4 * k); up = 6 * k;
-    } else if (act === ACT.DIVE) {
-      const k = t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.35), side = Math.sign(s.right) || 1;
-      for (const arm of ['L_UpperArm', 'R_UpperArm']) this.bend(arm, Z, (arm[0] === 'R' ? 1 : -1) * 2.1 * k);
-      want.setFromAxisAngle(Z, -side * 1.35 * k);
-      up = Math.max(5, (s.extra * U - 8) * Math.sin(Math.min(1, t / 0.6) * Math.PI)) * k;
-    } else if (act === ACT.HOLD) {
-      for (const arm of ['L_UpperArm', 'R_UpperArm']) this.bend(arm, X, 0.7);
-      for (const arm of ['L_Forearm', 'R_Forearm']) this.bend(arm, X, 0.7);
     } else if (act === ACT.STUMBLE) want.setFromAxisAngle(X, -0.35 * Math.sin(Math.min(1, t / 0.45) * Math.PI));
     else if (act === ACT.BEATEN) { // the weight on the wrong foot, looking for the ball
       const k = Math.sin(Math.min(1, t / 0.8) * Math.PI);
@@ -148,9 +160,12 @@ class Body {
     const ease = 1 - Math.exp(-dt * 16);
     this.lie.slerp(want, ease);
     this.up += (up - this.up) * ease;
-    this.tilt.quaternion.copy(this.lie);
-    this.tilt.position.y = this.up;
-    this.tilt.rotateY(spin);
+    if (!this.gesture.draw(this, s, dt)) {
+      this.tilt.quaternion.copy(this.lie);
+      this.tilt.position.set(0, this.up, 0);
+      this.tilt.rotateY(spin);
+    }
+    this.reach(s, dt, ball, owner);
     return step;
   }
 }
@@ -242,7 +257,7 @@ export class Stage {
       s.players.forEach((p, i) => {
         const old = this.bodies[i];
         if (!old && (!visitorReady(this.looks[i], 0) || built++ > (this.phone ? 0 : 2))) return; // each new body takes a few ms
-        if (this.dress(i).draw(p, dt, s.phase === PHASE.GOAL && this.cheering === (i < 5 ? 0 : 1) && i % 5 > 0)) onStep(p);
+        if (this.dress(i).draw(p, dt, s.phase === PHASE.GOAL && this.cheering === (i < 5 ? 0 : 1) && i % 5 > 0, s.ball, s.owner)) onStep(p);
         this.bodies[i].spot.visible = !playing; // the floor of a match has better ones
         if (p.act === ACT.SLIDE && p.t < 0.6 && Math.hypot(p.vx, p.vy) > 2) this.bits.dust(p, 0.12);
       });

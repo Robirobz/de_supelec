@@ -8,14 +8,16 @@ export const PITCH = { x: 36, y: 2174, z: 16, unit: 48, wall: [21.3, 11.6], goal
 export const toMap = (x, y, z = 0) => [PITCH.x + y * PITCH.unit, PITCH.y - x * PITCH.unit, PITCH.z + z];
 const { unit: U } = PITCH;
 const LAMPS = 7.3; // how high the lamps hang, in metres
+// These sheets lie a little above the floor (`position.y`), which is all the depth needs from the camera of a match. Pulled towards
+// the eye as decals usually are (polygonOffset), they would be drawn over whoever lies on the floor.
 // What is drawn on the floor both adds light and takes some away: rgb is added, what was there is multiplied by a.
-const onFloor = { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+const onFloor = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
 
 export class Floor {
   constructor(scene) {
     this.group = new THREE.Group();
     const sheet = new THREE.Mesh(new THREE.PlaneGeometry(47 * U, 27 * U).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-      ...onFloor, polygonOffsetUnits: -60,
+      ...onFloor,
       uniforms: { eye: { value: new THREE.Vector3() } },
       vertexShader: 'varying vec2 at; void main() { at = vec2(position.x, -position.z) / 48.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: /* glsl */`
@@ -65,7 +67,8 @@ export class Floor {
       const { position, color } = this.lines.geometry.attributes, left = new THREE.BufferGeometry(), index = [];
       for (let i = 0; i < color.count; i++) if (!(color.getX(i) > 0.3 && color.getY(i) > 0.3 && color.getZ(i) < 0.1)) index.push(i); // not the yellow ones, which are drawn above
       left.setAttribute('position', position); left.setAttribute('color', color); left.setIndex(index);
-      this.faded = new THREE.Mesh(left, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.13, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -40 }));
+      this.faded = new THREE.Mesh(left, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.13, depthWrite: false }));
+      this.faded.position.y = 0.15;
       scene.add(this.faded);
     }
   }
@@ -106,7 +109,7 @@ class Cast {
     for (const a of [this.box, this.tint, ...this.limbs]) a.setUsage(THREE.DynamicDrawUsage);
     const all = (f) => LIMBS.map((_, i) => f(i)).join('\n');
     const m = this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
-      ...onFloor, polygonOffsetUnits: -80,
+      ...onFloor,
       vertexShader: `attribute vec4 box, tint;\n${all((i) => `attribute vec4 limb${i};\nflat varying vec4 l${i};`)}\nflat varying vec4 ink;\nvarying vec2 at;
         void main() { ink = tint; ${all((i) => `l${i} = limb${i};`)} at = box.xy + position.xy * box.zw; gl_Position = projectionMatrix * modelViewMatrix * vec4(at.x * 48.0, 0.0, -at.y * 48.0, 1.0); }`,
       fragmentShader: `${all((i) => `flat varying vec4 l${i};`)}\nflat varying vec4 ink;\nvarying vec2 at;

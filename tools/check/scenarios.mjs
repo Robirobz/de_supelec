@@ -449,6 +449,77 @@ export const SCENARIOS = {
     assert.ok(Math.hypot(...(await phone.at()).map((v, i) => v - from[i])) > 50, 'one walks again on the campus');
   },
 
+  // What the players of a football match do on the ground, each gesture close by, from three sides. One keeps the whole body in the
+  // picture: nothing under the floor, nobody who floats above it, no pose that changes in one frame.
+  async gestures(phone, { shot, note }) {
+    await phone.enter('Zinedine');
+    await phone.until(() => window.__S.foot.playing && window.__S.foot.last, { seconds: 30 });
+    await phone.until(() => { const { bodies } = window.__S.foot.stage; return bodies.filter(Boolean).length === 10 && bodies.every((b) => !b.standIn); }, { seconds: 60 });
+    await phone.page.addStyleTag({ content: '#foot, #toast { display: none !important; }' });
+    // Three players of three builds do the same thing, seen from the front, the side and the back. A dive goes along the goal line:
+    // a goalkeeper of each team, one from the front and one from the back.
+    await phone.page.evaluate(() => {
+      const { stage, match } = window.__S.foot, real = match.scene(), U = 48, smooth = (k) => { k = Math.max(0, Math.min(1, k)); return k * k * (3 - 2 * k); };
+      const G = window.__gesture = { act: 0, t: 0, extra: 1, catches: false, right: 1, who: [0, 1, 7] };
+      match.update = () => {};
+      match.scene = () => {
+        const { act, t, extra, catches, right } = G, diving = G.who.length === 2, down = smooth((t - 0.25) / 0.35), up = smooth((t - 0.75) / 0.4), mine = act === 6 ? catches && t > 0.3 : act === 7;
+        const z = extra + (0.24 - extra) * down;
+        const side = -right * ((0.85 - 0.3 * down) * (1 - up)); // where crates/football carries a ball in the hands of the first one, who looks along x
+        return { ...real, phase: 1, mark: null, mate: -1, target: -1, me: -1, fire: false, owner: mine ? 0 : -1,
+          ball: mine ? { x: 0.32 * up, y: 2.4 + side, z: z + (1.05 - z) * up } : { x: 0, y: 9, z: 0.11 },
+          players: Array.from({ length: 10 }, (_, i) => { const n = G.who.indexOf(i); const at = diving ? { x: 0, y: 2.4 - 4.8 * n, face: n * Math.PI } : { x: 2.4 * (n - 1), y: 0, face: n * Math.PI / 2 }; return { ...(n < 0 ? { x: i - 5, y: 9, face: 0 } : at), vx: 0, vy: 0, act: n < 0 || act === 7 && n ? 0 : act, t, extra, right: diving && n ? -right : right, human: -1 }; }) };
+      };
+      stage.look = (camera) => {
+        const at = (x, y, z) => stage.group.localToWorld(new camera.position.constructor(x * U, z * U, -y * U));
+        camera.position.copy(G.who.length > 2 ? at(0, -9, 2.2) : at(9, 0, 2.2)); camera.up.set(0, 1, 0); camera.lookAt(at(0, 0, 0.75)); camera.fov = 26;
+        camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+        stage.from.copy(stage.group.worldToLocal(camera.position.clone()));
+      };
+      // Every vertex of their skin and every joint, in centimetres above the floor.
+      G.measure = () => G.who.map((i) => {
+        const { root, model } = stage.bodies[i], floor = stage.group.position.y, v = root.position.clone();
+        let low = 1e9;
+        root.updateMatrixWorld(true);
+        root.traverse((o) => { if (o.isSkinnedMesh) for (let k = 0; k < o.geometry.attributes.position.count; k++) low = Math.min(low, o.getVertexPosition(k, v).applyMatrix4(o.matrixWorld).y); });
+        const joint = (n) => model.bones[n].getWorldPosition(v).toArray().map((x, k) => (x - (k === 1 ? floor : 0)) / U * 100);
+        const ball = stage.ball.getWorldPosition(v).toArray().map((x, k) => (x - (k === 1 ? floor : 0)) / U * 100);
+        return { low: (low - floor) / U * 100, hip: joint('Pelvis')[1], joints: ['Pelvis', 'Head', 'L_Hand', 'R_Hand', 'L_Foot', 'R_Foot'].map(joint), hands: Math.max(...['L_Hand', 'R_Hand'].map((n) => { const h = joint(n); return Math.hypot(h[0] - ball[0], h[1] - ball[1], h[2] - ball[2]); })) };
+      });
+    });
+    // flying: until when they are in the air; lying: when they are on the ground, their hips low
+    for (const [name, act, lasts, flying, lying, set] of [
+      ['slide', 3, 1.05, 0, [0.3, 0.6], {}],
+      ['fall', 5, 1, 0, [0.38, 0.56], {}],
+      ['dive to a high ball', 6, 1.2, 0.6, [0.64, 0.72], { extra: 1.6, catches: true, who: [0, 5] }],
+      ['dive to a low ball', 6, 1.2, 0.6, [0.64, 0.72], { extra: 0.3, catches: true, right: -1, who: [0, 5] }],
+    ]) {
+      await phone.page.evaluate((o) => Object.assign(window.__gesture, { extra: 1, catches: false, right: 1, act: 0, t: 0, who: [0, 1, 7] }, o), set);
+      await phone.frames(40, 1000 / 60);
+      await phone.page.evaluate((a) => { window.__gesture.act = a; }, act);
+      let before = null, lowest = 0, fastest = 0;
+      const shots = [0.1, lying[0], lasts - 0.3];
+      for (let f = 0; f <= Math.round(lasts * 60) + 8; f++) {
+        const t = f / 60, over = t > lasts, drawn = shots.length > 0 && t >= shots[0];
+        await phone.page.evaluate(([t, act]) => Object.assign(window.__gesture, { t, act }), [over ? act === 6 ? 9 : 0 : t, over ? act === 6 ? 7 : 0 : act]);
+        await phone.frames(1, 1000 / 60, { drawn });
+        const now = await phone.page.evaluate(() => window.__gesture.measure());
+        now.forEach((b, i) => {
+          const at = `${name}, player ${i}, ${t.toFixed(2)} s`;
+          lowest = Math.min(lowest, b.low);
+          assert.ok(b.low > -2.5, `${at}: ${b.low.toFixed(1)} cm, under the floor`);
+          if (t > flying + 0.05 && !over) assert.ok(b.low < 4, `${at}: hangs ${b.low.toFixed(1)} cm above the floor`);
+          if (t >= lying[0] && t <= lying[1]) assert.ok(b.hip < 32, `${at}: the hips are ${b.hip.toFixed(0)} cm high, not on the ground`);
+          if (i === 0 && set.catches && t > 0.45 && !over) assert.ok(b.hands < 36, `${at}: a hand is ${b.hands.toFixed(0)} cm away from the ball`);
+          if (before) b.joints.forEach((p, k) => { const d = Math.hypot(...p.map((v, j) => v - before[i].joints[k][j])); fastest = Math.max(fastest, d); assert.ok(d < 28, `${at}: joint ${k} jumps ${d.toFixed(0)} cm in one frame`); });
+        });
+        before = now;
+        if (drawn) { await shot(`${name} ${shots.shift().toFixed(2)} s`); }
+      }
+      note(`${name}: at the lowest ${lowest.toFixed(1)} cm, at most ${fastest.toFixed(0)} cm in one frame`);
+    }
+  },
+
   // Alone in a match of Counter-Strike: a team, a weapon, shots, the magazine changed.
   async match(phone, { shot }) {
     await phone.until(() => !document.getElementById('createBtn').disabled);
@@ -1031,4 +1102,4 @@ export const SCENARIOS = {
     assert.deepEqual(bad, []);
   },
 };
-export const OPTIONS = { football: { query: 'foot' }, match: { query: 'cs' }, bench: { query: 'bench', sharp: 2 }, quality: { quality: '', sharp: 3 }, objects: { touch: false }, newcomer: { newcomer: true } };
+export const OPTIONS = { football: { query: 'foot' }, gestures: { query: 'foot' }, match: { query: 'cs' }, bench: { query: 'bench', sharp: 2 }, quality: { quality: '', sharp: 3 }, objects: { touch: false }, newcomer: { newcomer: true } };

@@ -6,6 +6,10 @@ use crate::*;
 const JOG: f32 = 4.7;
 const SPRINT: f32 = 6.5;
 const REACH: f32 = 0.62; // from the body to a ball it can control
+/// A dive: `LANDED` seconds in the air, then on the ground until `RISING`, and up again at the end.
+const DIVE: f32 = 1.2;
+pub(crate) const LANDED: f32 = 0.6;
+pub(crate) const RISING: f32 = 0.75;
 const FULL_POWER: f32 = 0.6; // seconds of holding the button
 
 impl Match {
@@ -166,12 +170,13 @@ impl Match {
             Act::Slide => 1.05,
             Act::Stumble => 0.45,
             Act::Fall => 1.0,
-            Act::Dive => 0.95,
+            Act::Dive => DIVE,
             Act::Beaten => 0.8,
             trick => crate::street::lasts(trick),
         };
         if t > end || (pl.act == Act::Hold && !has_ball) {
-            (pl.act, pl.act_t) = (Act::None, 0.0);
+            // back on their feet: with the ball, if they caught it
+            (pl.act, pl.act_t) = (if pl.act == Act::Dive && has_ball { Act::Hold } else { Act::None }, 0.0);
         }
 
         let running = input.dir.len() > 0.6 && input.buttons & button::SPRINT != 0 && !pl.winded;
@@ -249,10 +254,15 @@ impl Match {
     }
 
     pub(crate) fn dive(&mut self, p: usize, dir: V2, height: f32) {
-        let face = self.players[p].face;
         self.act(p, Act::Dive, dir);
-        self.players[p].face = face;
+        // on their side, the chest to the pitch
+        self.players[p].face = V2(side(team_of(p)), 0.0).to_angle();
         self.players[p].act_z = height;
+    }
+
+    /// A goalkeeper who has the ball in the hands, standing or on the ground: nobody can take it.
+    pub(crate) fn in_hands(&self, p: usize) -> bool {
+        self.ball.owner == Some(p as u8) && matches!(self.players[p].act, Act::Hold | Act::Dive)
     }
 
     /// Someone gets the ball under control.
@@ -296,7 +306,7 @@ impl Match {
                 continue;
             }
             match self.ball.owner.map(|o| o as usize) {
-                Some(q) if team_of(q) != team_of(p) && self.players[q].act != Act::Hold => {
+                Some(q) if team_of(q) != team_of(p) && !self.in_hands(q) => {
                     let owner = self.players[q];
                     if owner.safe > 0.0 {
                         self.leave_behind(p);
@@ -335,7 +345,7 @@ impl Match {
 
     /// A goalkeeper takes the ball from the feet of whoever comes too close. The others have to tackle.
     fn wrestle(&mut self, q: usize) {
-        if self.players[q].act == Act::Hold || self.players[q].safe > 0.0 {
+        if self.in_hands(q) || self.players[q].safe > 0.0 {
             return;
         }
         let ball = self.ball.pos;
@@ -358,7 +368,7 @@ impl Match {
                 continue;
             }
             let d = match pl.act {
-                Act::Dive => {
+                Act::Dive if pl.act_t < RISING => {
                     let (d, _) = to_segment(b.pos, pl.pos, pl.pos + pl.act_dir * (0.2 + 2.6 * pl.act_t).min(0.85)); // the arms take a moment to stretch
                     if d > 0.3 || b.z > 2.1 || (b.z - pl.act_z).abs() > 0.45 { continue } else { d }
                 }
@@ -418,6 +428,9 @@ impl Match {
             return;
         }
         self.take_ball(p);
+        if pl.act == Act::Dive {
+            return; // the ball in the hands, they land, then get up
+        }
         // hands are for the area, and not for a pass from a teammate
         if pl.pos.0 * -own > GOAL_X - 4.5 && !from_mate {
             self.act(p, Act::Hold, V2::ZERO);

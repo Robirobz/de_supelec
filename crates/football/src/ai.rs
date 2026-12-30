@@ -95,7 +95,9 @@ impl Match {
         if is_keeper(p) {
             self.players[p].goal = pl.pos + V2(s * 0.5, 0.0);
             self.players[p].fast = false;
-            if pl.held > 0.9
+            // not from the ground, nor before one sees them standing with it
+            let ready = pl.held > 0.9 && pl.act != Act::Dive && (pl.act != Act::Hold || pl.act_t > 0.35);
+            if ready
                 && let Some((q, _)) = self.best_pass(p)
             {
                 self.pass_to(p, q);
@@ -238,7 +240,7 @@ impl Match {
         let mine = cost(p);
         let people = mates.clone().any(|q| q != p && self.human_of(q).is_some() && cost(q) < mine.min(3.0));
         let first = mates.clone().filter(|&q| self.human_of(q).is_none()).all(|q| q == p || cost(q) > mine);
-        let hands = self.players[owner].act == Act::Hold;
+        let hands = self.in_hands(owner);
         if first && !people && !hands {
             let carrier = self.players[owner];
             let block = (goal - ball.pos).unit();
