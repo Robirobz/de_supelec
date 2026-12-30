@@ -488,21 +488,23 @@ export const SCENARIOS = {
       });
     });
     // flying: until when they are in the air; lying: when they are on the ground, their hips low
-    for (const [name, act, lasts, flying, lying, set] of [
+    for (const [name, act, lasts, flying, lying, set, fps = 60] of [
       ['slide', 3, 1.05, 0, [0.3, 0.6], {}],
       ['fall', 5, 1, 0, [0.38, 0.56], {}],
       ['dive to a high ball', 6, 1.2, 0.6, [0.64, 0.72], { extra: 1.6, catches: true, who: [0, 5] }],
       ['dive to a low ball', 6, 1.2, 0.6, [0.64, 0.72], { extra: 0.3, catches: true, right: -1, who: [0, 5] }],
+      ['dive on a slow phone', 6, 1.2, 0.6, [0.64, 0.72], { extra: 0.3, who: [0, 5] }, 13],
+      ['slide on a slow phone', 3, 1.05, 0, [0.3, 0.6], {}, 13],
     ]) {
       await phone.page.evaluate((o) => Object.assign(window.__gesture, { extra: 1, catches: false, right: 1, act: 0, t: 0, who: [0, 1, 7] }, o), set);
       await phone.frames(40, 1000 / 60);
       await phone.page.evaluate((a) => { window.__gesture.act = a; }, act);
       let before = null, lowest = 0, fastest = 0;
       const shots = [0.1, lying[0], lasts - 0.3];
-      for (let f = 0; f <= Math.round(lasts * 60) + 8; f++) {
-        const t = f / 60, over = t > lasts, drawn = shots.length > 0 && t >= shots[0];
+      for (let f = 0; f <= Math.round(lasts * fps) + 8; f++) {
+        const t = f / fps, over = t > lasts, drawn = shots.length > 0 && t >= shots[0];
         await phone.page.evaluate(([t, act]) => Object.assign(window.__gesture, { t, act }), [over ? act === 6 ? 9 : 0 : t, over ? act === 6 ? 7 : 0 : act]);
-        await phone.frames(1, 1000 / 60, { drawn });
+        await phone.frames(1, 1000 / fps, { drawn });
         const now = await phone.page.evaluate(() => window.__gesture.measure());
         now.forEach((b, i) => {
           const at = `${name}, player ${i}, ${t.toFixed(2)} s`;
@@ -511,7 +513,7 @@ export const SCENARIOS = {
           if (t > flying + 0.05 && !over) assert.ok(b.low < 4, `${at}: hangs ${b.low.toFixed(1)} cm above the floor`);
           if (t >= lying[0] && t <= lying[1]) assert.ok(b.hip < 32, `${at}: the hips are ${b.hip.toFixed(0)} cm high, not on the ground`);
           if (i === 0 && set.catches && t > 0.45 && !over) assert.ok(b.hands < 36, `${at}: a hand is ${b.hands.toFixed(0)} cm away from the ball`);
-          if (before) b.joints.forEach((p, k) => { const d = Math.hypot(...p.map((v, j) => v - before[i].joints[k][j])); fastest = Math.max(fastest, d); assert.ok(d < 28, `${at}: joint ${k} jumps ${d.toFixed(0)} cm in one frame`); });
+          if (before) b.joints.forEach((p, k) => { const d = Math.hypot(...p.map((v, j) => v - before[i].joints[k][j])); fastest = Math.max(fastest, d); assert.ok(d < 28 || fps < 60, `${at}: joint ${k} jumps ${d.toFixed(0)} cm in one frame`); });
         });
         before = now;
         if (drawn) { await shot(`${name} ${shots.shift().toFixed(2)} s`); }

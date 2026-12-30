@@ -81,11 +81,7 @@ export class Gesture {
     const high = hip.y;
     at.copy(hip).applyQuaternion(tilt.quaternion);
     tilt.position.set(0, 0, 0);
-    body.root.updateMatrixWorld(true);
-    const ground = body.root.matrixWorld.elements[13];
-    const lows = [1e9, 1e9];
-    for (const mesh of this.skin ??= meshes(model.inner)) outline(mesh).forEach((some, k) => { for (const i of some) lows[k] = Math.min(lows[k], mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld).y - ground); });
-    const low = lows[0] + Math.min(0, lows[1] - lows[0]) * (1 - body.arms);
+    const [rest, arms] = this.lowest(body), low = rest + Math.min(0, arms - rest) * (1 - body.arms);
     let up = -low;
     if (s.act === ACT.DIVE) { // through the air, higher when the ball is
       const top = high * 0.42 + Math.max(0, s.extra - 0.3) * 48 * 0.5, fly = high + (top - high) * smooth(s.t / 0.28);
@@ -95,6 +91,17 @@ export class Gesture {
     tilt.position.set(hip.x - at.x, Math.max(-low, up * (keys ? Math.min(1, s.t / 0.12) : this.on)), hip.z - at.z);
     return true;
   }
+
+  // How high above the floor the lowest point is: of the body, then of the arms.
+  lowest(body) {
+    body.root.updateMatrixWorld(true);
+    const ground = body.root.matrixWorld.elements[13], lows = [1e9, 1e9];
+    for (const mesh of this.skin ??= meshes(body.model.inner)) outline(mesh).forEach((some, k) => { for (const i of some) lows[k] = Math.min(lows[k], mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld).y - ground); });
+    return lows;
+  }
+
+  // Once the arms are where the ball is: half way between two poses, one of them may still be too low.
+  liftArms(body) { body.tilt.position.y += Math.max(0, -this.lowest(body)[1]); }
 }
 
 const HANDS = [['R', 1], ['L', -1]].map(([side, x]) => [side, new THREE.Vector3(x, 0, 0), { fingers: new THREE.Vector3(), thumb: new THREE.Vector3(), elbow: new THREE.Vector3() }]);

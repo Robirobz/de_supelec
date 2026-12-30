@@ -115,6 +115,7 @@ class Body {
     }
     for (const part of ['UpperArm', 'Forearm', 'Hand']) for (const side of ['L_', 'R_']) this.keep(this.model.bones[side + part]);
     holdBall(this.model, this.grip, 0.11 * U * BALL_LOOKS, this.arms, Math.min(1, Math.abs(this.gesture.now.lie[2])), this.axis, dt * 9);
+    if (onGround(s.act)) this.gesture.liftArms(this);
   }
 
   // cheer: their team has just scored
