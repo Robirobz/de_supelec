@@ -3,9 +3,10 @@ use crate::link::Link;
 use crate::people::People;
 use crate::room::Room;
 use serde_json::json;
+use sim::benchpress::find_benches;
 use sim::campus::{LOOKS, Pc, find_pc};
 use sim::constants::T;
-use sim::math::hypot;
+use sim::math::{V3, hypot};
 use sim::player::Body;
 use sim::sim::{Sim, num};
 
@@ -14,12 +15,13 @@ const PEOPLE_EVERY: u64 = 8; // ticks between two positions of the people: 8 tim
 pub struct Campus {
     pub people: People,
     pc: Option<Pc>,
+    pub benches: Vec<V3>,
 }
 
 impl Campus {
     pub fn new(room: &Room) -> Self {
         let entities = &room.world.map.data.entities;
-        Self { people: People::new(entities, room.random.clone()), pc: find_pc(entities) }
+        Self { people: People::new(entities, room.random.clone()), pc: find_pc(entities), benches: find_benches(entities) }
     }
 }
 

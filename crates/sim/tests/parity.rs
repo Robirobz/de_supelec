@@ -2,6 +2,7 @@
 //! snaps back. So `browser.mjs` runs the code of the browser on random inputs, and this compares every result.
 //! It takes a node on the machine.
 use serde_json::{Value, json};
+use sim::benchpress::{self as press, Set, find_benches};
 use sim::campus::{self, ACTS, LOOKS, PLACES};
 use sim::collision::{DIST_EPSILON, Map, Trace, World, player_box};
 use sim::constants::{equipment_flags as flags, *};
@@ -100,6 +101,12 @@ fn constants() -> Value {
         "edgefriction": mv::EDGEFRICTION, "stepsize": mv::STEPSIZE, "maxvelocity": mv::MAXVELOCITY, "forwardspeed": mv::FORWARDSPEED, "maxspeed": mv::MAXSPEED,
         "jumpSpeed": mv::JUMP_SPEED, "climbSpeed": mv::CLIMB_SPEED, "duckTime": mv::DUCK_TIME, "walkFactor": mv::WALK_FACTOR, "duckFactor": mv::DUCK_FACTOR,
     });
+    all["LIFT"] = json!({
+        "low": press::LOW, "rest": press::REST, "holdCost": press::HOLD_COST, "pushCost": press::PUSH_COST, "repCost": press::REP_COST,
+        "chestCost": press::CHEST_COST, "chestDrain": press::CHEST_DRAIN, "up": press::UP, "push": press::PUSH, "tired": press::TIRED,
+        "fall": press::FALL, "weight": press::WEIGHT, "heavier": press::HEAVIER,
+    });
+    all["LIFT_REACH"] = json!(press::REACH);
     all["RULES"] = json!({
         "maxPlayers": rules::MAX_PLAYERS, "maxPerTeam": rules::MAX_PER_TEAM, "awayAfter": rules::AWAY_AFTER, "idleKick": rules::IDLE_KICK,
         "idleWarning": rules::IDLE_WARNING, "startMoney": rules::START_MONEY, "maxMoney": rules::MAX_MONEY, "warmupMoney": rules::WARMUP_MONEY,
@@ -206,6 +213,19 @@ fn leaves(world: &mut World, doors: &mut Doors, l: &Value, place: &str) {
     check(&format!("{place}, doors {}", l["doors"]), &l["leaves"], &json!(server));
 }
 
+/// A set at the bench press: the ticks when the player pushed or let go, then the bar after each tick.
+fn lift(l: &Value, place: &str) {
+    let mut set = Set::default();
+    let pushes: Vec<u64> = l["pushes"].as_array().unwrap().iter().map(|t| t.as_u64().unwrap()).collect();
+    for browser in l["steps"].as_array().unwrap() {
+        set.push ^= pushes.contains(&set.ticks);
+        set.step();
+        let server = json!([set.h, set.v, set.energy, set.reps, i32::from(set.low), set.still]);
+        check(&format!("{place}, bench press, tick {}", set.ticks), browser, &server);
+    }
+    assert!(set.over, "{place}: the set ends on both sides");
+}
+
 #[test]
 fn the_browser_and_the_server_compute_the_same() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -220,7 +240,7 @@ fn the_browser_and_the_server_compute_the_same() {
 
     let mut now: Option<(String, World, Doors)> = None;
     let mut episode = None;
-    let mut done = [0; 3];
+    let mut done = [0; 4];
     for (i, l) in lines.enumerate() {
         if let Some(id) = l["map"].as_str().filter(|id| now.as_ref().is_none_or(|n| n.0 != **id)) {
             let file = MAPS[map_named(id).unwrap()].file;
@@ -239,10 +259,15 @@ fn the_browser_and_the_server_compute_the_same() {
         } else if l["from"].is_array() {
             traces(world, &l, &place);
             done[1] += 1;
+        } else if l["steps"].is_array() {
+            lift(&l, &place);
+            done[3] += 1;
+        } else if l["benches"].is_array() {
+            check(&place, &l["benches"], &json!(find_benches(&world.map.data.entities)));
         } else {
             leaves(world, doors, &l, &place);
             done[2] += 1;
         }
     }
-    assert_eq!(done, [25 * 3 * 240, 1500 * 3, 300]);
+    assert_eq!(done, [25 * 3 * 240, 1500 * 3, 300, 40]);
 }

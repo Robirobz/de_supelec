@@ -409,6 +409,16 @@ export class Audio {
     this.tone(d, { dur: 0.04, freq: 1200, gain: 0.3 });
   }
 
+  // The bench press. pos: null for one's own
+  lift(kind, pos) {
+    if (!this.ready()) return;
+    const d = this.out(pos, 0.6);
+    if (kind === 'chest') {
+      this.tone(d, { dur: 0.16, freq: 95, freqEnd: 48, gain: 0.8 });
+      this.noiseBurst(d, { dur: 0.22, freq: 700, freqEnd: 260, gain: 0.5, attack: 0.02 });
+    } else for (const [i, f] of (kind === 'over' ? [410, 933, 1620, 2210] : [1240, 1873]).entries()) this.tone(d, { t0: i * 0.012, dur: kind === 'over' ? 0.6 : 0.16, freq: f, freqEnd: f * 0.985, gain: 0.16, type: 'triangle' });
+  }
+
   // Someone starts a game.
   notice() {
     if (!this.ready()) return;

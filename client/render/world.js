@@ -539,7 +539,10 @@ export class WorldRenderer {
     if (!this.map.entities.some((e) => e.classname === 'env_prop')) return;
     this.furnitureTools ??= this.furnitureLight();
     const { lightAt, materialOf } = this.furnitureTools;
-    for (const b of furnish(this.map.entities, lightAt, coarse)) {
+    const isBench = (e) => e.kind === 'benchPress', { entities } = this.map;
+    // one lifts the bars on the campus: they are drawn apart from the benches
+    const sets = this.stroll ? [[entities.map((e) => (isBench(e) ? { ...e, look: 'sans la barre' } : e))], ...entities.filter(isBench).map((e, bar) => [[{ ...e, look: 'barre seule' }], bar])] : [[entities]];
+    for (const [some, bar] of sets) for (const b of furnish(some, lightAt, coarse)) {
       yield;
       if (!b) continue;
       const g = new THREE.BufferGeometry(), n = b.pos.length / 3, tan = new Float32Array(n * 3), bit = new Float32Array(n * 3), a = new THREE.Vector3(), t = new THREE.Vector3();
@@ -551,9 +554,14 @@ export class WorldRenderer {
       mesh.visible = false;
       if (coarse === 2) g.computeBoundingBox();
       send(this.renderer, [g]);
-      list.push({ mesh, far: b.far, test: coarse === 2 ? this.occlusion.add(g.boundingBox) : null });
+      list.push({ mesh, bar, far: b.far, test: coarse === 2 ? this.occlusion.add(g.boundingBox) : null });
       this.group.add(mesh);
     }
+  }
+
+  // bars: how far each is from its rack, as three.js vectors, in the order of the benches of the map
+  moveBars(bars) {
+    for (const { mesh, bar } of this.shown ?? []) if (bar !== undefined) mesh.position.copy(bars[bar]);
   }
 
   furnitureLight() {

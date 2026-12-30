@@ -62,6 +62,18 @@ The Cratère is the sunken gym in the middle of the main building. Walk onto its
 
 Someone who touches nothing for 10 seconds is played by the computer until they come back, and leaves the match after 5 minutes.
 
+### Bench press in the weight room
+
+Walk up to one of the two loaded benches of the weight room, under the library, and press **E** (**S’allonger au développé couché**). The aim is as many repetitions as possible before running out of energy.
+
+- Hold **Space** or the left mouse button to raise the bar (on a phone: the **Pousser** button), let go and it comes down. **E** gets up.
+- A repetition counts when the bar has come down into the green zone and is back at arm's length.
+- Push again before it lands on the chest: that costs a lot of energy, and more for as long as it stays there.
+- After 3 seconds at arm's length, energy goes down too.
+- The more tired, the faster the bar falls and the slower it goes up.
+
+The others see the set, one person per bench. The server replays each push and counts; the browser keeps the record. The rules are in `shared/benchpress.js` and `crates/sim/src/benchpress.rs`.
+
 ### Away players
 
 On the campus and in a match, someone who touches nothing (keyboard, mouse, screen) for 1 minute shows as **absent** to the others: above their head on the campus, next to their name on the Tab list and when aimed at in a match. After 5 minutes they are taken out, with a warning in the last 30 seconds. The delays are `awayAfter`, `idleKick` and `idleWarning` in `shared/constants.js`. The server keeps the time; the page only tells it, every 2 seconds at most, that something was touched, because movement commands arrive even when nobody is there.
@@ -175,7 +187,7 @@ For a local preview, omit `--public`, start the server and open [the AK-47 in fi
 
 - `crates/`, in Rust, is the server. It decides everything:
   - `sim/`: the rules both sides must agree on: map, collisions, movement, weapons, doors. It is the twin of `shared/`, which the browser runs to predict its own player without waiting for the network. `crates/sim/tests/parity.rs` runs both on the same random inputs and compares every result, constants included: change them together.
-  - `server/`: 64 ticks/s, rooms by code, snapshots at 32 Hz, **lag compensation** (rewinds up to 400 ms), anti-speedhack (command credit), round, bomb and economy rules. `web.rs` answers requests and `files.rs` serves the files, `hub.rs` holds the rooms and `connection.rs` a player's WebSocket, `room.rs` runs a match, `grenades.rs` the grenades and the shield, `quests.rs` the exams.
+  - `server/`: 64 ticks/s, rooms by code, snapshots at 32 Hz, **lag compensation** (rewinds up to 400 ms), anti-speedhack (command credit), round, bomb and economy rules. `web.rs` answers requests and `files.rs` serves the files, `hub.rs` holds the rooms and `connection.rs` a player's WebSocket, `room.rs` runs a match, `grenades.rs` the grenades and the shield, `quests.rs` the exams, `benchpress.rs` the bench press.
   - `football/` is the match in the Cratère: ball, players, goalkeepers, bots, rules. No dependency and no clock, so the browser runs the very same code to be ahead of the network: `npm run football` compiles it to `client/football/match.wasm`, which is committed. **Run it after any change to `crates/football/`**; the tests on GitHub check it.
   - `football-server/`: the matches, 60 ticks/s, and their WebSocket `/foot`, apart from the rooms of the server. Its first lines describe what travels.
   - `campus.rs` is the room of the walk: no team, no weapon, no damage. `people.rs` moves the students and teachers and `data/lines.json` holds what they say. They exist on the server only, so all players see the same ones. The manager of the halls of residence waits in the CESAL office. They follow ways computed in advance (`maps/campus.paths.json`), which costs the server almost nothing.
@@ -187,7 +199,7 @@ For a local preview, omit `--public`, start the server and open [the AK-47 in fi
   - `campus.js`: what both sides need to know about the walk around the campus (speed, gestures, reach, the old computer); `places.js`: the names of the places.
   - `hitzones.js`: where a bullet hits a body; `doors.js`: the swing doors, on the campus walk only; `cafeteria.js`: the staff door, which slides, and the coffee machines; `trees.js`: the shape of the trees.
   - `sim.js`: per-command simulation (movement and weapons) with the spread, recoil (`KickBack`) and accuracy of CS 1.6, on shared randomness.
-- `client/`: `main.js` for the game loop, input and prediction, `hud.js`, `radar.js` and `audio.js`, `render/` for everything drawn, `objects/` for the [furniture](#objects), `people.js` for the students and teachers (only the nearest are drawn, fewer on a phone) and their bubbles, `chase.js` for the third-person camera, `touch.js` for the touch controls, `football/` for the match in the Cratère (`match.js` the network, `stage.js` the picture, `controls.js` the hands), `arsenal.html` for the armory. It uses three.js, client-side prediction with reconciliation, interpolation of the other players (100 ms), precomputed lightmaps, photo materials (normal and roughness maps), bloom, ACES tone mapping, MSAA, animated characters, real sounds (CC0 recordings) and synthesized ones (WebAudio).
+- `client/`: `main.js` for the game loop, input and prediction, `hud.js`, `radar.js` and `audio.js`, `render/` for everything drawn, `objects/` for the [furniture](#objects), `people.js` for the students and teachers (only the nearest are drawn, fewer on a phone) and their bubbles, `chase.js` for the third-person camera, `touch.js` for the touch controls, `benchpress.js` for the bench press, `football/` for the match in the Cratère (`match.js` the network, `stage.js` the picture, `controls.js` the hands), `arsenal.html` for the armory. It uses three.js, client-side prediction with reconciliation, interpolation of the other players (100 ms), precomputed lightmaps, photo materials (normal and roughness maps), bloom, ACES tone mapping, MSAA, animated characters, real sounds (CC0 recordings) and synthesized ones (WebAudio).
   - The level of quality (`quality.js`) chooses itself until the player does: high on a computer, medium on a phone or a slow computer, low on a phone short of memory. Phones close a page that takes too much of it without a word, mostly while the campus loads: the page leaves a mark while it arrives, and a visit that finds one starts in low quality, with smaller textures. `render/memory.js` lets go of the pictures and vertices that the graphics card has received; what changes after it is drawn must not go through it.
   - `/?bench` (`bench.js`) walks the camera through the campus, always the same way, for 45 seconds, then shows the frame rate, that of the slowest 1 % and the phone. `/?bench=low`, `medium` or `high` measures one level. Only figures from real phones say whether the game is smooth.
   - Medium and low draw the same places without reflections, grass or moving clouds. Their furniture and trees have fewer triangles, and those behind a wall are skipped (`render/occlusion.js`). Walls and players are never skipped that way: the answer comes a few frames late, and would show an enemy through a wall.

@@ -41,6 +41,7 @@ import { Account } from './account.js';
 import { Quests } from './quests.js';
 import { loadRanks } from './ranks.js';
 import { ListsMenu } from './lists.js';
+import { BenchPress } from './benchpress.js';
 import { listsOf, LISTS, YEARS, watchable } from '/shared/lists.js';
 import { inAmphi } from '/shared/places.js';
 import { limitTextureSize } from './render/materials.js';
@@ -209,6 +210,8 @@ const chase = new ChaseCamera();
 const quests = new Quests({ send: (m) => send(m), onDone: () => audio.notice(), close: () => closeMenus() });
 const listsMenu = new ListsMenu({ onSound: (on) => audio.setVolume(on ? 0 : settings.volume), stillHere: () => reportInput(), close: () => closeMenus() });
 
+const press = new BenchPress({ send: (m) => send(m), audio, toast: (text) => toast(text) });
+
 // ------------------------------------------------------------------ state
 // stroll: on the open campus, unarmed and seen from behind. Otherwise in a game of Counter-Strike.
 
@@ -272,6 +275,7 @@ async function loadMap(id, show) {
   S.cafe = new Cafeteria(S.world);
   S.doors = new Doors(S.world);
   S.pc = armed ? null : findPc(S.map.entities);
+  press.setMap(armed ? [] : S.map.entities);
   radar.setMap(S.map, S.world.bombTargets, id);
   S.glass = glassPanes(S.world);
   await new Promise((r) => setTimeout(r, 0));
@@ -583,7 +587,7 @@ function resetGameState() {
   if (S.bombMesh) { scene.remove(S.bombMesh); S.bombMesh = null; }
   if (S.self) { scene.remove(S.self.root); S.self = null; }
   if (S.ownBody) { scene.remove(S.ownBody.root); S.ownBody = null; }
-  people.clear(); labels.clear(); S.person = null; S.stroll = false;
+  people.clear(); labels.clear(); press.stop(); S.person = null; S.stroll = false;
   document.documentElement.classList.remove('campus', 'eyes');
   S.pred = null; S.pending = []; S.snaps = []; S.roster.clear(); S.game = null;
   // player ids and the clock start again in another game: a death left here would hide a player there
@@ -871,13 +875,13 @@ document.addEventListener('mousemove', (e) => {
 renderer.domElement.addEventListener('mousedown', (e) => {
   if (S.touch || !inGame()) return; // touch screens emulate mouse events
   audio.init();
-  if (e.button === 0) { mouseButtons |= 1; mouseClicks |= 1; }
+  if (e.button === 0) { mouseButtons |= 1; mouseClicks |= 1; press.push(true); }
   if (e.button === 2) { mouseButtons |= 2; mouseClicks |= 2; }
   if (!S.alive && e.button === 0) cycleSpectate(1);
   if (!S.alive && e.button === 2) cycleSpectate(-1);
 });
 document.addEventListener('mouseup', (e) => {
-  if (e.button === 0) mouseButtons &= ~1;
+  if (e.button === 0) { mouseButtons &= ~1; press.push(false); }
   if (e.button === 2) mouseButtons &= ~2;
 });
 document.addEventListener('contextmenu', (e) => { if (S.connected) e.preventDefault(); });
@@ -932,6 +936,11 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (anyMenuOpen() && !S.buyOpen) return;
+  if (press.on && (GAME_KEYS.has(e.code) || e.code === 'KeyV')) {
+    e.preventDefault();
+    if (e.code === 'Space') { audio.init(); press.push(true); } else if (e.code === 'KeyE' && !e.repeat) press.getUp();
+    return;
+  }
   if (e.code === 'Escape' && S.playingFree) { e.preventDefault(); pauseGame(); return; }
   if (GAME_KEYS.has(e.code)) {
     keys.add(e.code);
@@ -965,9 +974,10 @@ document.addEventListener('keydown', (e) => {
 
 document.addEventListener('keyup', (e) => {
   keys.delete(e.code);
+  if (e.code === 'Space') press.push(false);
   if (e.code === 'Tab') $('scoreboard').classList.add('hidden');
 });
-window.addEventListener('blur', () => { keys.clear(); useTap = false; mouseButtons = 0; mouseClicks = 0; touch.reset(); });
+window.addEventListener('blur', () => { keys.clear(); useTap = false; mouseButtons = 0; mouseClicks = 0; touch.reset(); press.push(false); });
 
 // ------------------------------------------------------------------ touch input
 
@@ -1092,7 +1102,7 @@ function updateAimAssist(dt) {
   if (touch.engaged && !st.zoom) turnView(a.dyaw, a.dpitch);
 }
 
-const useLabels = { open: 'Ouvrir la porte', close: 'Fermer la porte', espresso: 'Servir un expresso', filter: 'Servir un café', pc: 'S’asseoir devant le vieux PC', exam: 'Passer un examen', lipdub: 'Regarder le lipdub' };
+const useLabels = { open: 'Ouvrir la porte', close: 'Fermer la porte', espresso: 'Servir un expresso', filter: 'Servir un café', pc: 'S’asseoir devant le vieux PC', exam: 'Passer un examen', lipdub: 'Regarder le lipdub', lift: 'S’allonger au développé couché' };
 
 // The other player one faces, close enough for a word.
 function playerAhead(origin) {
@@ -1105,13 +1115,14 @@ function playerAhead(origin) {
   return best;
 }
 
-// On the campus: who or what is within reach. Returns 'pc', 'write' (to the player S.mate), 'talk' (to S.person), 'exam', 'lists' and 'lipdub' (S.watch), or null.
+// On the campus: who or what is within reach. Returns 'pc', 'lift', 'write' (to the player S.mate), 'talk' (to S.person), 'exam', 'lists' and 'lipdub' (S.watch), or null.
 function campusAction(st) {
   S.person = null;
-  if (!S.stroll) return null;
+  if (!S.stroll || press.on) return null;
   const { origin } = st, { pc } = S;
   if (pc && Math.hypot(pc.at[0] - origin[0], pc.at[1] - origin[1]) < PC_REACH && Math.abs(pc.at[2] - origin[2]) < 50
     && Math.cos((S.yaw - pc.yaw) * DEG) > 0.35) return 'pc';
+  if (press.near(origin, S.yaw) >= 0) return 'lift';
   S.mate = playerAhead(origin);
   if (S.mate !== null) return 'write';
   S.person = people.nearest(origin, S.yaw);
@@ -1139,6 +1150,10 @@ function useCampus() {
     showScreen('pcMenu');
     useLobby(); refreshRooms();
     audio.ui();
+  } else if (action === 'lift') {
+    audio.init();
+    keys.clear();
+    press.lieDown(press.near(st.origin, S.yaw));
   } else if (action === 'foot') {
     audio.init();
     foot.play();
@@ -1296,7 +1311,7 @@ window.addEventListener('beforeunload', (e) => {
 function currentButtons() {
   const tapped = useTap;
   useTap = false;
-  if (S.chatOpen || foot.playing || (anyMenuOpen() && !S.buyOpen)) return 0;
+  if (S.chatOpen || foot.playing || press.on || (anyMenuOpen() && !S.buyOpen)) return 0;
   let b = 0;
   if (keys.has('KeyW')) b |= BTN.FORWARD;
   if (keys.has('KeyS')) b |= BTN.BACK;
@@ -1433,7 +1448,7 @@ function latestBoxes() {
   const out = [];
   const o = S.pred.origin;
   for (const [id, b] of snap.bodies) {
-    if (id === S.myId) continue;
+    if (id === S.myId || press.others.has(id)) continue; // on a bench press, nobody is in the way
     if (Math.abs(b[1] - o[0]) > 200 || Math.abs(b[2] - o[1]) > 200 || Math.abs(b[3] - o[2]) > 200) continue;
     const box = playerBox([b[1], b[2], b[3]], (b[6] & 1) === 1);
     box.id = id;
@@ -1464,6 +1479,7 @@ function onSnapshot(m) {
   if (!S.alive) S.pred = null;
 
   if (m.np) people.news(m.tm, m.np);
+  if (m.lifts) press.news(m.lifts, S.myId);
   if (m.ws) applyWorldState(m.ws);
   // private events first: 'spawn' resets prediction before the new authoritative state is applied
   if (m.pev) for (const ev of m.pev) handleEvent(ev, true);
@@ -1691,6 +1707,7 @@ function handleEvent(ev, priv = false) {
     }
     case 'round': break;
     case 'quest': quests.achieved(ev.q); break;
+    case 'lift': press.hear(ev); break;
     case 'bomb': {
       if (ev.s === 'exploded') {
         effects.explosion(ev.p);
@@ -1947,6 +1964,7 @@ function updateSelf(o, dt) {
     S.self.root.add(footShadow());
     scene.add(S.self.root);
   }
+  if (press.lay(S.self, null, dt)) { S.self.root.visible = true; return; }
   const st = S.pred, speed = Math.hypot(st.velocity[0], st.velocity[1]), { faceTo } = S;
   const to = faceTo?.pos && speed < 20 && performance.now() < faceTo.until ? Math.atan2(faceTo.pos[1] - o[1], faceTo.pos[0] - o[0]) / DEG : null;
   S.face = turnBody(S.face, st.velocity, speed, dt, to);
@@ -1998,7 +2016,9 @@ function updateBodies(dt) {
       b.face = turnBody(b.face, st.vel, speed, dt);
       b.model.root.rotation.y = (b.face - 90) * DEG;
       if (b.soldier) b.model.setWeapon(null);
-      if (b.model.stroll(b.ducked ? 1 : duck, st.vel, b.face, st.yaw, st.pitch * 0.6, dt, (st.flags & 2) !== 0) && speed > 80) audio.step(st.pos, speed > 180 ? 0.6 : 0.35);
+      const lying = b.soldier && press.lay(b.model, id, dt);
+      if (lying) b.pos = [lying[0], lying[1], lying[2] + 36];
+      else if (b.model.stroll(b.ducked ? 1 : duck, st.vel, b.face, st.yaw, st.pitch * 0.6, dt, (st.flags & 2) !== 0) && speed > 80) audio.step(st.pos, speed > 180 ? 0.6 : 0.35);
       const d = Math.hypot(st.pos[0] - camera.position.x, st.pos[1] + camera.position.z);
       b.near = d < 1400 && (d < 200 || S.world.traceLine([camera.position.x, -camera.position.z, camera.position.y], [st.pos[0], st.pos[1], st.pos[2] + 30]).fraction > 0.99);
       const label = labels.all.get('j' + id);
@@ -2180,7 +2200,10 @@ function updateCamera(now, alpha, dt) {
       S.rush += (fast - S.rush) * (1 - Math.exp(-dt * 4));
       if (!calmCamera.matches) fovH += 9 * S.rush;
     }
-    if (S.stroll && !S.firstPerson) setCameraFrom(chase.place(S.world, eye, S.pitch, S.yaw, dt, S.rush), S.pitch, S.yaw);
+    if (press.on) {
+      const [from, to] = press.view(), d = to.map((v, i) => v - from[i]);
+      setCameraFrom(from, -Math.atan2(d[2], Math.hypot(d[0], d[1])) / DEG, Math.atan2(d[1], d[0]) / DEG);
+    } else if (S.stroll && !S.firstPerson) setCameraFrom(chase.place(S.world, eye, S.pitch, S.yaw, dt, S.rush), S.pitch, S.yaw);
     else setCameraFrom(eye, S.pitch + pu[0] + (Math.random() - 0.5) * shake * 3, S.yaw + pu[1] + (Math.random() - 0.5) * shake * 3);
     if (S.pred.zoom) fovH = zoomFov(S.pred);
     S.renderOrigin = o;
@@ -2432,6 +2455,7 @@ function frame(now) {
   const alpha = Math.min(1, S.acc / TICK_DT);
 
   if (S.mapReady) {
+    if (S.stroll) S.worldRenderer.moveBars(press.update(now, dt));
     updateBodies(dt);
     updateCorpses(dt);
     updateBomb(now);
@@ -2490,4 +2514,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // Debug hook for testing (state is client-side only; the server stays authoritative).
-if (params.get('debug') === '1') window.__S = Object.assign(S, { people, foot, renderer, composer, camera, setCameraFrom, settings, quality });
+if (params.get('debug') === '1') window.__S = Object.assign(S, { people, foot, press, renderer, composer, camera, setCameraFrom, settings, quality });
