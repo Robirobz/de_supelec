@@ -97,9 +97,7 @@ impl Match {
             self.players[p].fast = false;
             // not from the ground, nor before one sees them standing with it
             let ready = pl.held > 0.9 && pl.act != Act::Dive && (pl.act != Act::Hold || pl.act_t > 0.35);
-            if ready
-                && let Some((q, _)) = self.best_pass(p)
-            {
+            if ready && let Some((q, _)) = self.best_pass(p) {
                 self.pass_to(p, q);
             }
             return;
