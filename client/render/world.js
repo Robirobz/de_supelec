@@ -134,9 +134,10 @@ function inSquares(g, idx, material, side = 1600) {
   });
 }
 
-// Mirror of the weight room, on its west wall: plane x, y and z ranges. room: the x, y, x, y it stands in. From the gym it
-// only shows through the door in the south wall: its range of x and its name; from no further than reach.
-const MIRROR = { x: -867, y: [2745, 2945], z: [34, 150], room: [-869, 2336, -630, 3005], door: [-690, -634], name: 'muscu', reach: 900 };
+// Mirror of the weight room, all along its west wall but for the door: plane x, ranges of y, range of z. room: the x, y, x, y
+// it stands in. From the gym it only shows through the door in the south wall: its range of x and its name; from no
+// further than reach.
+const MIRROR = { x: -867, y: [[2340, 2539], [2603, 3001]], z: [34, 150], room: [-869, 2336, -630, 3005], door: [-690, -634], name: 'muscu', reach: 900 };
 
 // Procedural textures with painted windows: their dark parts reflect like glass.
 const GLOSSY_DARK = new Set(['facade', 'vitres_nord', 'rez2_win', 'rez2_bay', 'rez1_facade', 'car_glass']);
@@ -652,7 +653,7 @@ export class WorldRenderer {
       if (this.stroll) hangLists(this.group, Math.min(8, this.maxAniso), this.light);
       this.addPizzaOven();
       this.addCourtLines();
-      if (!this.light) this.addMirror();
+      this.addMirror();
     }
     this.trees = new Trees(this.map.entities, this.sun, this.sunDir, this.time, this.light);
     this.group.add(this.trees.group, this.occlusion.group);
@@ -767,23 +768,45 @@ export class WorldRenderer {
     this.group.add(new THREE.Mesh(g, mat));
   }
 
-  // A true reflection, drawn in high quality and only when the camera can see it: it costs a second pass over the scene.
+  // A true reflection, drawn only when the camera can see it: it costs a second pass over the scene. Below high quality
+  // its image has half the points of the screen each way and is drawn one frame out of two.
   addMirror() {
-    const w = MIRROR.y[1] - MIRROR.y[0], h = MIRROR.z[1] - MIRROR.z[0];
+    const from = MIRROR.y[0][0], h = (MIRROR.z[1] - MIRROR.z[0]) / 2, middle = (from + MIRROR.y.at(-1)[1]) / 2;
+    const glass = new THREE.BufferGeometry();
+    glass.setAttribute('position', new THREE.Float32BufferAttribute(MIRROR.y.flatMap(([a, b]) => { a -= middle; b -= middle; return [a, -h, 0, b, -h, 0, b, h, 0, a, -h, 0, b, h, 0, a, h, 0]; }), 3));
     const shader = {
       uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
       vertexShader: 'uniform mat4 textureMatrix; varying vec4 vUv; void main() { vUv = textureMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: 'uniform sampler2D tDiffuse; varying vec4 vUv; void main() { gl_FragColor = vec4(texture2DProj(tDiffuse, vUv).rgb * vec3(0.86, 0.9, 0.89), 1.0); }',
     };
-    const m = this.mirror = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth: 1024, textureHeight: 640, clipBias: 0.001, shader });
-    q2t([MIRROR.x + 0.2, (MIRROR.y[0] + MIRROR.y[1]) / 2, (MIRROR.z[0] + MIRROR.z[1]) / 2], m.position);
+    const m = this.mirror = new Reflector(glass, { clipBias: 0.001, shader });
+    q2t([MIRROR.x + 0.2, middle, (MIRROR.z[0] + MIRROR.z[1]) / 2], m.position);
     m.rotation.y = Math.PI / 2; // a plane faces +z, i.e. the map's -y: turn it to the room, to +x
-    const reflect = m.onBeforeRender;
+    const reflect = m.onBeforeRender, at = m.position, away = new THREE.Vector3();
+    let turn = true;
     m.onBeforeRender = (...args) => {
-      const self = this.reflected, shown = self?.visible;
-      if (self) self.visible = true;
+      if (!this.high && (turn = !turn)) return; // one frame out of two: the glass keeps the image before
+      const far = [], self = this.reflected, was = new Map(), show = (o, visible) => { if (o.visible !== visible) { if (!was.has(o)) was.set(o, o.visible); o.visible = visible; } };
+      if (self) show(self, true);
+      if (!this.high) { // what the camera does not see may show in the mirror; and no test of what is hidden from another eye
+        for (const { mesh } of this.shown) show(mesh, mesh.geometry.boundingSphere.center.distanceTo(at) < 600 + mesh.geometry.boundingSphere.radius);
+        for (const { mesh } of this.details) show(mesh, true);
+        show(this.occlusion.group, false);
+      }
+      // the room has no window: neither the trees nor the other buildings
+      show(this.trees.group, false);
+      if (this.grass) show(this.grass.mesh, false);
+      this.group.traverseVisible((o) => {
+        if (!o.isMesh || o.isInstancedMesh || o === m) return;
+        if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+        const { center, radius } = o.geometry.boundingSphere;
+        if (away.copy(center).applyMatrix4(o.matrixWorld).distanceTo(at) > 1500 + radius) far.push(o);
+      });
+      for (const o of far) show(o, false);
+      const screen = args[0].getRenderTarget(), image = m.getRenderTarget(), k = this.high ? 1 : 0.5, size = [screen.width, screen.height].map((n) => Math.max(1, Math.min(1024, Math.round(n * k))));
+      if (image.width !== size[0] || image.height !== size[1]) { image.samples = this.high ? 4 : 0; image.setSize(...size); }
       reflect(...args);
-      if (self) self.visible = shown;
+      for (const [o, visible] of was) o.visible = visible;
     };
     m.visible = false;
     m.userData.dispose = () => m.dispose();
@@ -797,7 +820,7 @@ export class WorldRenderer {
     if (y >= room[1]) return x <= room[2];
     if (y < room[1] - MIRROR.reach || this.world.brushEnts.some((e) => e.keys.targetname === MIRROR.name && !e.angle)) return false;
     // from the gym: does a line to the mirror go through the door?
-    const at = MIRROR.y.map((my) => x - ((x - MIRROR.x) * (room[1] - y)) / (my - y));
+    const at = MIRROR.y.flat().map((my) => x - ((x - MIRROR.x) * (room[1] - y)) / (my - y));
     return Math.max(...at) > door[0] && Math.min(...at) < door[1];
   }
 
@@ -917,7 +940,7 @@ export class WorldRenderer {
       this.trees.placeSeen(frustum, this.occlusion);
     }
     this.showSeen(camera);
-    if (this.mirror) this.mirror.visible = high && this.seesMirror(camera);
+    if (this.mirror) this.mirror.visible = this.seesMirror(camera);
     this.runOven(performance.now() / 1000);
   }
 

@@ -1,4 +1,4 @@
-// The weight room: a bench and its barbell, machines with their stack of weights. White steel, black pads.
+// The weight room: benches, barbell and dumbbells, machines with their stack of weights, a bike. White steel, black pads.
 import { C, WHITE, STEEL, RIM, RUBBER, RED } from './colors.js';
 
 const PAD = { swell: [0.5, 0.5, 0.5], fine: 2 };
@@ -93,10 +93,66 @@ function legPress(m) {
   m.use(WHITE); m.block([24, -17, 36], [27, 17, 39.5], 0.4, { fine: 1, bend: up }); beam(m, [26, -22, 43], [31, 22, 46]);
 }
 
+// Incline bench, its head towards +x.
+function inclineBench(m) {
+  pad(m, [-15, -6, 15], [-1, 6, 18.2]);
+  pad(m, [0, -6, 15], [31, 6, 18.2], lean(0, 16, 0.75));
+  beam(m, [-18, -1.5, 4], [20, 1.5, 6.5]); beam(m, [-9, -1.5, 5], [-6, 1.5, 15]); beam(m, [14, -1.5, 5], [17, 1.5, 28]);
+  beam(m, [-21, -11, 0], [-17.5, 11, 2.6]); beam(m, [17, -11, 0], [20.5, 11, 2.6]); beam(m, [-19.5, -1.5, 1], [-17.5, 1.5, 6]); beam(m, [17, -1.5, 1], [19, 1.5, 6]);
+}
+
+// Dumbbells on two shelves, heavier and heavier, their back to the wall at +y.
+function dumbbells(m, r) {
+  for (const s of [-1, 1]) {
+    beam(m, [s * 60 - 1.5, -21, 0], [s * 60 + 1.5, -1, 2.6]); beam(m, [s * 60 - 1.5, -5, 2], [s * 60 + 1.5, -2, 30]);
+    for (const z of [9, 25]) beam(m, [s * 60 - 1.5, -19, z - 2.4], [s * 60 + 1.5, -3, z]);
+  }
+  for (const [k, z] of [9, 25].entries()) {
+    for (const y of [-16.5, -7.5]) beam(m, [-60, y - 1, z], [60, y + 1, z + 1.4]);
+    for (let i = 0; i < 10; i++) {
+      if (r() < 0.12) continue; // somebody left it elsewhere
+      const x = -51 + i * 11.3, h = 2.3 + (k ? 0 : 1.5) + i * 0.13, up = z + 1.4 + h;
+      m.use(STEEL); m.turn([x, -12, up], [[0, -5], [0.7, -5], [0.7, 5], [0, 5]], 10, 1);
+      m.use(RUBBER); for (const s of [-1, 1]) m.turn([x, -12 + s * 5.2, up], [[0, -2.2], [h - 0.4, -2.2], [h, -1.8], [h, 1.8], [h - 0.4, 2.2], [0, 2.2]], 12, 1);
+    }
+  }
+}
+
+// Lat pulldown: one sits facing the weights, the knees under the rollers, and pulls the bar down.
+function latPulldown(m, r) {
+  frame(m, r, 82);
+  beam(m, [-1.6, -38, 82], [1.6, -4, 85]); beam(m, [-1.6, -31, 2], [1.6, -28, 16]);
+  pad(m, [-7.5, -37, 16], [7.5, -23, 19.2]);
+  beam(m, [-1.4, -18, 2], [1.4, -15.4, 27]);
+  m.use(C.black); for (const s of [-1, 1]) m.block([s * 6.5 - 5, -19.6, 25], [s * 6.5 + 5, -13.8, 30.6], 2.7, { fine: 3 });
+  m.use(RIM); m.tube([[0, -34, 82], [0, -34, 66]], 0.25, 6);
+  m.use(STEEL); m.tube([[-21, -34, 61.5], [-15, -34, 65], [15, -34, 65], [21, -34, 61.5]], 0.75, 10, 2);
+  for (const s of [-1, 1]) handle(m, [[s * 21, -34, 61.5], [s * 16, -34, 64.4]]);
+}
+
+// Exercise bike, its handlebar towards +x.
+function exerciseBike(m) {
+  beam(m, [-21, -10, 0], [-17.5, 10, 2.6]); beam(m, [18, -10, 0], [21.5, 10, 2.6]); beam(m, [-19, -1.6, 1], [20, 1.6, 4.4]);
+  m.use(WHITE); m.turn([8, 0, 13.5], [[0, -3], [9.4, -3], [10, -2.4], [10, 2.4], [9.4, 3], [0, 3]], 28, 1);
+  m.tube([[-1, 0, 4], [-9, 0, 31]], 1.5, 10); m.tube([[9, 0, 20], [15, 0, 42]], 1.5, 10);
+  m.use(STEEL); m.tube([[-8.4, 0, 29], [-9.9, 0, 34]], 1, 10); m.turn([1, 0, 12], [[0, -6], [0.9, -6], [0.9, 6], [0, 6]], 10, 1);
+  pad(m, [-15.5, -5, 33.6], [-4, 5, 36.6]);
+  for (const s of [-1, 1]) {
+    m.use(STEEL); m.tube([[1, s * 5.6, 12], [1 + s * 4.6, s * 5.6, 12 - s * 4.6]], 0.6, 8);
+    m.use(RUBBER); m.block([1 + s * 4.6 - 3, s * 8 - 2, 11.2 - s * 4.6], [1 + s * 4.6 + 3, s * 8 + 2, 12.8 - s * 4.6], 0.4, { fine: 1 });
+    handle(m, [[15, 0, 42], [14, s * 8, 43], [6, s * 9, 44]]);
+  }
+  m.use(C.black); m.block([14, -4.5, 42], [16.4, 4.5, 49], 0.6, { fine: 1, bend: lean(15, 42, 0.35) });
+}
+
 export default {
   benchPress: { name: 'Développé couché', on: 'floor', looks: [''], draw: benchPress },
   pecDeck: { name: 'Machine à pectoraux', on: 'wall', looks: [''], draw: pecDeck },
   chestPress: { name: 'Presse à pectoraux', on: 'wall', looks: [''], draw: chestPress },
   legExtension: { name: 'Machine à quadriceps', on: 'wall', looks: [''], draw: legExtension },
+  latPulldown: { name: 'Tirage vertical', on: 'wall', looks: [''], draw: latPulldown },
+  inclineBench: { name: 'Banc incliné', on: 'floor', looks: [''], draw: inclineBench },
+  dumbbells: { name: 'Haltères', on: 'wall', looks: [''], draw: dumbbells },
+  exerciseBike: { name: 'Vélo d’appartement', on: 'floor', looks: [''], draw: exerciseBike },
   legPress: { name: 'Presse à cuisses', on: 'floor', looks: [''], draw: legPress },
 };
