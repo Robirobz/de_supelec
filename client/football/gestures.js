@@ -18,14 +18,16 @@ const SLIDE = {
 };
 const TRIP = { lie: [-0.8, 0.2, 0], L_Thigh: [0.9, 0], L_Calf: [-1.2, 0], R_Thigh: [0.1, 0], R_Calf: [-0.9, 0], L_UpperArm: [1.5, 0], R_UpperArm: [1.4, 0], L_Forearm: [0.5, 0], R_Forearm: [0.4, 0] };
 const FLAT = { lie: [-1.52, 0.12, 0], L_Thigh: [0.1, -0.35], L_Calf: [-0.3, 0], L_Foot: [-0.9, 0], R_Thigh: [0.05, 0.1], R_Calf: [-0.15, 0], R_Foot: [-1, 0], L_UpperArm: [-0.1, -1.5], L_Forearm: [0, -1.2], R_UpperArm: [-0.05, 1.7], R_Forearm: [0, 1], Head: [0.5, 0] };
+const FOURS = { lie: [-1.15, 0, 0], L_Thigh: [1.35, 0], L_Calf: [-1.75, 0], L_Foot: [-0.6, 0], R_Thigh: [0.95, 0], R_Calf: [-1.4, 0], R_Foot: [-0.6, 0], L_UpperArm: [1.35, -0.1], R_UpperArm: [1.35, 0.1], Head: [0.4, 0] };
 // to the right: the other side is its mirror
 const PUSH = { lie: [-0.1, 0, -0.35], R_Thigh: [0.7, 0], R_Calf: [-0.5, 0], L_Thigh: [0.1, -0.25], L_Calf: [-0.3, -0.25] };
 const FLY = { lie: [0, -0.15, -1.3], R_Thigh: [0.45, 0.1], R_Calf: [-0.7, 0.1], L_Thigh: [0.1, -0.3], L_Calf: [-0.5, -0.3], L_UpperArm: [0.3, -2.3], R_UpperArm: [0.3, 2.5] };
 const SIDE = { lie: [0, -0.2, -1.5], R_Thigh: [0.7, -0.25], R_Calf: [-0.5, 0], L_Thigh: [0.3, 0.05], L_Calf: [-0.8, 0], L_UpperArm: [0.6, -2.3], R_UpperArm: [0.6, 2.8] };
+const KNEES = { lie: [-0.25, -0.2, -0.6], R_Thigh: [0.35, 0.65], R_Calf: [-1.75, 0], R_Foot: [-0.6, 0], L_Thigh: [1.5, 0.35], L_Calf: [-1.4, 0.2], L_UpperArm: [0.8, 0], R_UpperArm: [0.5, 0.5] };
 const GESTURES = {
   [ACT.SLIDE]: [[0, UP], [0.16, SLIDE], [0.66, SLIDE], [0.86, CROUCH], [1.05, UP]],
-  [ACT.FALL]: [[0, UP], [0.16, TRIP], [0.34, FLAT], [0.6, FLAT], [0.8, CROUCH], [1, UP]],
-  [ACT.DIVE]: [[0, UP], [0.1, PUSH], [0.28, FLY], [0.55, SIDE], [0.75, SIDE], [0.97, CROUCH], [1.2, UP]],
+  [ACT.FALL]: [[0, UP], [0.16, TRIP], [0.34, FLAT], [0.56, FLAT], [0.72, FOURS], [0.86, CROUCH], [1, UP]],
+  [ACT.DIVE]: [[0, UP], [0.1, PUSH], [0.28, FLY], [0.55, SIDE], [0.72, SIDE], [0.9, KNEES], [1.02, CROUCH], [1.2, UP]],
 };
 
 // The points of the skin that may touch the floor: the furthest ones around each bone. The same for everybody who has that body.

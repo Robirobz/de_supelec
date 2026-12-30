@@ -132,7 +132,7 @@ impl Match {
                 let k = ((pl.act_t - from) / (to - from)).clamp(0.0, 1.0);
                 k * k * (3.0 - 2.0 * k)
             };
-            let (down, up) = if pl.act == Act::Dive { (smooth(0.25, LANDED), smooth(RISING, 1.15)) } else { (1.0, 1.0) };
+            let (down, up) = if pl.act == Act::Dive { (smooth(0.25, LANDED), smooth(RISING, 1.3)) } else { (1.0, 1.0) };
             let at = (pl.act_dir * (0.85 - 0.3 * down)).mix(f * 0.32, up);
             let z = pl.act_z + (0.24 - pl.act_z) * down;
             let b = &mut self.ball;

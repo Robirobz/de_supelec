@@ -463,7 +463,7 @@ export const SCENARIOS = {
       const G = window.__gesture = { act: 0, t: 0, extra: 1, catches: false, right: 1, who: [0, 1, 7] };
       match.update = () => {};
       match.scene = () => {
-        const { act, t, extra, catches, right } = G, diving = G.who.length === 2, down = smooth((t - 0.25) / 0.35), up = smooth((t - 0.75) / 0.4), mine = act === 6 ? catches && t > 0.3 : act === 7;
+        const { act, t, extra, catches, right } = G, diving = G.who.length === 2, down = smooth((t - 0.25) / 0.35), up = smooth((t - 0.75) / 0.55), mine = act === 6 ? catches && t > 0.3 : act === 7;
         const z = extra + (0.24 - extra) * down;
         const side = -right * ((0.85 - 0.3 * down) * (1 - up)); // where crates/football carries a ball in the hands of the first one, who looks along x
         return { ...real, phase: 1, mark: null, mate: -1, target: -1, me: -1, fire: false, owner: mine ? 0 : -1,
