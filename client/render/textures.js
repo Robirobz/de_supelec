@@ -470,7 +470,7 @@ G.books = (ctx, w, h, seed) => {
   }
   ctx.fillStyle = '#d9c39a'; ctx.fillRect(0, 0, w * 0.012, h); ctx.fillRect(w * 0.988, 0, w * 0.012, h);
 };
-// Mirror as low quality and phones show it; otherwise world.js lays a real reflection over it.
+// What one sees of a mirror from afar; world.js lays a real reflection over it.
 G.mirror = (ctx, w, h) => {
   const g = ctx.createLinearGradient(0, 0, w, h);
   for (const [o, c] of [[0, '#8d9698'], [0.35, '#b3bbbc'], [0.5, '#9aa3a5'], [0.62, '#bcc4c4'], [1, '#868f92']]) g.addColorStop(o, c);

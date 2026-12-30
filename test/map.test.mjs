@@ -35,10 +35,10 @@ test('the library and the Janet theatre are open, from the blue hall and from th
 });
 
 test('under the library: the weight room from the gym and from the corridor, the three classrooms, the corridor round to the gym', () => {
-  const gym = [-500, 2255, 54], room = [gym, [-662, 2270, 54], [-660, 2470, 55], [-740, 2571, 55], [-840, 2571, 55], [-950, 2571, 54]];
+  const gym = [-500, 2255, 54], room = [gym, [-662, 2270, 54], [-662, 2385, 55], [-715, 2425, 55], [-715, 2571, 55], [-840, 2571, 55], [-950, 2571, 54]];
   near(stroll(school, ...room), 16);
   near(stroll(school, ...room.toReversed()), 16);
-  near(stroll(school, [-660, 2470, 55], [-710, 2660, 55], [-660, 2720, 55], [-660, 2790, 55], [-830, 2790, 55], [-830, 2900, 55]), 17);
+  near(stroll(school, [-715, 2425, 55], [-708, 2571, 55], [-708, 2923, 55], [-830, 2923, 55], [-830, 2571, 55], [-715, 2571, 55]), 17);
   // the large doors still lead from the gym to the corridor, which comes back to the gym by its north-west door
   const corridor = [gym, [-690, 2255, 54], [-820, 2255, 54], [-950, 2300, 54], [-950, 3510, 54], [-700, 3510, 54], [-540, 3500, 54]];
   near(stroll(school, ...corridor), 16);
