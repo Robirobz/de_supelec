@@ -42,7 +42,7 @@ Done, to be judged and merged. A real phone has to confirm it.
 - **`npm run check -- --only scenarios:gestures`** plays each gesture before the camera with several bodies and measures every vertex in every frame: at most 2.5 cm under the floor (1.2 measured), nothing that hangs, the hips low when lying, the hands on the ball, no joint that jumps. The code of before fails it.
 
 - **Judged by another agent**: 4 of 5 for the pleasure, what one can read, the picture, the fluidity and the stability. It found two ways of getting up that nothing carried; both now go through a knee, or the hands and knees, and the pictures were looked at again. Its refusal is about `overdue`, which fails the same way on `dev`: a body asked for while the network is cut leaves a warning in the console. `newcomer` fails now and then on `dev` too.
-- **Two people played** with the delay of the network, three matches, 2-0, 1-0 and 1-0, the same on both screens. The last one showed an arm 6 cm under the floor at 13 frames a second: repaired, and `gestures` now plays at that pace too. Not checked: a real phone, the sound, the feel.
+- **Two people played** with the delay of the network, about a minute of three matches, 2-0, 1-0 and 1-0, the same on both screens. The last one showed an arm 6 cm under the floor at 13 frames a second: repaired, and `gestures` now plays at that pace too. Not checked: a real phone, the sound, the feel.
 
 ![The gestures now](img/football-gestures-after.webp)
 
