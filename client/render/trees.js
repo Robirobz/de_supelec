@@ -1,19 +1,24 @@
-// Outdoor trees (env_tree entities). The map only holds a plain prism for each trunk, for the collisions: here the trunk
+// Outdoor trees (env_tree and env_shrub entities). The map only holds a plain prism for each trunk, for the collisions: here the trunk
 // spreads into limbs, branches and twigs, and the twigs carry sprays of leaves. Drawn in instanced calls, with fewer and
 // larger sprays far away.
 import * as THREE from '/vendor/three.module.js';
-import { crown } from '/shared/trees.js';
+import { crown } from '/shared/mapdata.js';
+import { paper } from './memory.js';
 import { photoMaterial } from './materials.js';
 import { HAZE } from './surface.js';
 import { SUN_GLSL } from './sun.js';
+import { dressed } from './evening.js';
 
 const NEAR = 1500; // within this distance the trees have all their leaves
+const FAR = 4000; // beyond this one, a hundred metres, a phone draws a third of the simple version
+const SIMPLE = 6, SIMPLEST = 18; // see thin, below
 // limbs, boughs of each limb, sprays of each bough; spray: half its length, relative to the radius of the crown.
-const KINDS = {
+export const KINDS = {
   oak: { variants: 3, limbs: 11, boughs: 7, sprays: 24, spray: 0.115, needles: 0 },
   pine: { variants: 1, limbs: 60, boughs: 5, sprays: 6, spray: 0.15, needles: 1 },
   willow: { variants: 1, limbs: 26, boughs: 6, sprays: 14, spray: 0.24, needles: 0 }, // its sprays hang
   bush: { variants: 2, limbs: 34, boughs: 7, sprays: 16, spray: 0.13, needles: 1 }, // clipped, thick from the foot up
+  thuja: { variants: 2, limbs: 74, boughs: 4, sprays: 10, spray: 0.18, needles: 1 }, // an egg, closed down to the ground
   poplar: { variants: 1, limbs: 34, boughs: 3, sprays: 9, spray: 0.3, needles: 0 },
 };
 
@@ -25,13 +30,13 @@ function rng(seed) {
 // Tree of unit height, foot at the origin. thin: keep one spray out of that many, larger.
 // Normals of the leaves point out of the crown and of their bough: the light wraps around them.
 // depth: 0 in the heart of the crown, where little light gets in, 1 on the outside.
-function grow(kind, { limbs, boughs, sprays, spray, needles }, seed, thin) {
+export function grow(kind, { limbs, boughs, sprays, spray, needles }, seed, thin) {
   const { r: R, z0, z1 } = crown(kind, 1), r = rng(kind.length * 97 + seed * 1013), mid = (z0 + z1) / 2, half = (z1 - z0) / 2;
   const wood = { pos: [], nrm: [], uv: [], depth: [], idx: [] }, leaf = { pos: [], nrm: [], uv: [], depth: [], tone: [], idx: [] };
   const V = (x, y, z) => new THREE.Vector3(x, y, z), at = V(), a1 = V(), a2 = V(), d = V(), n = V();
-  // bent tube through the points, from one radius to the other
+  // bent tube through the points, from one radius to the other. A hundred metres away, only the trunk bends
   const tube = (pts, r0, r1, sides, foot = 0) => {
-    const curve = new THREE.CatmullRomCurve3(pts), N = pts.length > 2 ? (thin > 1 ? 3 : 7) : 2, base = wood.pos.length / 3, len = curve.getLength();
+    const curve = new THREE.CatmullRomCurve3(pts), N = pts.length > 2 ? (thin === SIMPLEST ? foot ? 2 : 1 : thin > 1 ? 3 : 7) : 2, base = wood.pos.length / 3, len = curve.getLength();
     for (let i = 0; i <= N; i++) {
       const t = i / N;
       curve.getPoint(t, at); curve.getTangent(t, d);
@@ -41,7 +46,7 @@ function grow(kind, { limbs, boughs, sprays, spray, needles }, seed, thin) {
         const w = (k / sides) * Math.PI * 2, c = Math.cos(w), s = Math.sin(w);
         const flare = foot ? 1 + foot * Math.exp(-t * 14) * (0.7 + 0.5 * Math.sin(w * 5 + seed)) : 1, q = (r0 + (r1 - r0) * t ** 0.8) * flare;
         n.copy(a1).multiplyScalar(c).addScaledVector(a2, s);
-        wood.pos.push(at.x + n.x * q, at.y + n.y * q, at.z + n.z * q);
+        wood.pos.push(at.x + n.x * q, at.y + n.y * q - (foot && !i ? 0.06 : 0), at.z + n.z * q); // the foot goes into the ground: on a slope, one would see under it
         wood.nrm.push(n.x, n.y, n.z);
         wood.uv.push((k / sides) * Math.max(1, Math.round(r0 * 45)), t * len * 6);
         wood.depth.push(Math.min(1, Math.hypot(at.x / R, (at.y - mid) / half, at.z / R)));
@@ -51,13 +56,16 @@ function grow(kind, { limbs, boughs, sprays, spray, needles }, seed, thin) {
   };
   const e = V(), side = V(), up = V(), out = V(), heart = V(0, mid, 0);
   let count = 0;
-  // foot, direction, middle of the bough: a folded card, bent downwards
+  const fold = thin > 1 ? 2 : 1;
+  // foot, direction, middle of the bough: a folded card, bent downwards. Flat when there are few of them: eight triangles become two
   const hang = (p, dir, bough) => {
-    if (count++ % thin) return;
-    const s = R * spray * (0.75 + r() * 0.5) * (thin > 1 ? Math.sqrt(thin) * 0.95 : 1), w = s * (needles ? 0.62 : 0.8), droop = 0.15 + r() * 0.4, tone = r(), base = leaf.pos.length / 3;
+    const which = count++;
+    if (which % Math.min(thin, SIMPLE)) return;
+    if (which % thin) { for (let i = 0; i < 6; i++) r(); return; } // so that what follows is where it is in the simple version
+    const s = R * spray * (0.75 + r() * 0.5) * (thin === SIMPLEST ? 3 : thin > 1 ? Math.sqrt(thin) * 0.95 : 1), w = s * (needles ? 0.62 : 0.8), droop = 0.15 + r() * 0.4, tone = r(), base = leaf.pos.length / 3;
     side.set(r() - 0.5, (r() - 0.5) * 0.7, r() - 0.5).cross(dir).normalize();
     up.crossVectors(side, dir).normalize();
-    for (let j = 0; j < 3; j++) for (let i = -1; i <= 1; i++) {
+    for (let j = 0; j < 3; j += fold) for (let i = -1; i <= 1; i += fold) {
       const v = j / 2;
       e.copy(p).addScaledVector(dir, v * 2 * s).addScaledVector(side, i * w).addScaledVector(up, (Math.abs(i) * 0.3 - 0.1) * w);
       e.y -= droop * s * v * v;
@@ -67,16 +75,23 @@ function grow(kind, { limbs, boughs, sprays, spray, needles }, seed, thin) {
       leaf.pos.push(e.x, e.y, e.z); leaf.nrm.push(n.x, n.y, n.z);
       leaf.uv.push((needles + (i + 1) / 2) / 2, v); leaf.depth.push(deep); leaf.tone.push(tone);
     }
-    for (const q of [0, 1, 3, 4]) { const b = base + q; leaf.idx.push(b, b + 1, b + 4, b, b + 4, b + 3); }
+    const row = fold > 1 ? 2 : 3;
+    for (const q of fold > 1 ? [0] : [0, 1, 3, 4]) { const b = base + q; leaf.idx.push(b, b + 1, b + row + 1, b, b + row + 1, b + row); }
   };
   const lean = V((r() - 0.5) * 0.03, 0, (r() - 0.5) * 0.03), trunk = (t) => V(lean.x * t * t * 2, t, lean.z * t * t * 2);
-  const round = kind === 'oak' || kind === 'bush', topOf = round ? 0.62 : 0.97, thick = 0.03;
-  tube([trunk(0), trunk(topOf * 0.35), trunk(topOf * 0.7), trunk(topOf)], thick, round ? 0.011 : 0.002, thin > 1 ? 7 : 12, 0.45);
+  const round = kind === 'oak' || kind === 'bush', topOf = kind === 'thuja' ? 0.25 : round ? 0.62 : 0.97, thick = kind === 'thuja' ? 0.014 : 0.03;
+  tube([trunk(0), trunk(topOf * 0.35), trunk(topOf * 0.7), trunk(topOf)], thick, round ? 0.011 : 0.002, thin === SIMPLEST ? 4 : thin > 1 ? 7 : 12, 0.45);
   for (let i = 0; i < limbs; i++) {
     const turn = i * 2.39996 + r() * 0.5, f = (i + 0.5) / limbs;
     const from = V(), to = V(), c = Math.cos(turn), s = Math.sin(turn);
     let reach, len;
-    if (round) {
+    if (kind === 'thuja') { // the widest at a third of its height. One limb out of three stays inside, so that one does not see through
+      const less = thin > 1 ? 0.8 : 1; // its fewer fans are larger, and go further
+      const t = 0.01 + 0.99 * f ** 1.5, w = (t < 0.35 ? 0.75 + 0.25 * Math.sin((t / 0.35) * Math.PI / 2) : Math.cos(((t - 0.35) / 0.65) * Math.PI / 2)) * (i % 3 ? 0.76 + r() * 0.08 : 0.4) * less;
+      from.copy(trunk(t * 0.7));
+      to.set(c * w * R, t * (thin > 1 ? 0.76 : 0.84), s * w * R);
+      reach = R * 0.3;
+    } else if (round) {
       const y = 1 - 2 * f, w = Math.sqrt(1 - y * y), k = 0.6 + r() * 0.16;
       from.copy(trunk(0.27 + (y * 0.5 + 0.5) * 0.33));
       to.set(c * w * k * R, mid + y * k * half, s * w * k * R);
@@ -90,15 +105,16 @@ function grow(kind, { limbs, boughs, sprays, spray, needles }, seed, thin) {
     }
     const bend = V().lerpVectors(from, to, 0.5);
     bend.y += round ? -0.02 + r() * 0.05 : 0.012;
-    tube([from, bend, to], round ? 0.0105 : 0.004, 0.0028, thin > 1 ? 4 : 6);
+    if (kind !== 'thuja') tube([from, bend, to], round ? 0.0105 : 0.004, 0.0028, thin === SIMPLEST ? 3 : thin > 1 ? 4 : 6);
     for (let b = 0; b < boughs; b++) {
       const y = 1 - 2 * ((b + 0.5) / boughs), w = Math.sqrt(1 - y * y), t = b * 2.39996 + r(), bough = V();
       if (kind === 'pine') bough.lerpVectors(from, to, (b + 1) / boughs).add(V(-s, 0, c).multiplyScalar((b % 2 ? 1 : -1) * reach * 0.35 * r()));
       else bough.set(Math.cos(t) * w * reach * 0.72, y * reach * 0.6, Math.sin(t) * w * reach * 0.72).add(to);
-      if (thin === 1) tube([bend.clone().lerp(to, 0.3 + r() * 0.7), bough], 0.0028, 0.0009, 4);
+      if (thin === 1 && kind !== 'thuja') tube([bend.clone().lerp(to, 0.3 + r() * 0.7), bough], 0.0028, 0.0009, 4);
       for (let q = 0; q < sprays; q++) {
         const yy = 1 - 2 * ((q + 0.5) / sprays), ww = Math.sqrt(1 - yy * yy), tt = q * 2.39996 + r() * 0.8, dir = V(Math.cos(tt) * ww, yy * 0.8, Math.sin(tt) * ww);
         if (kind === 'pine') dir.set(c * 0.9 + (r() - 0.5) * 1.5, -0.15 + (r() - 0.5) * 0.5, s * 0.9 + (r() - 0.5) * 1.5);
+        else if (kind === 'thuja') dir.set(c * 0.75 + (r() - 0.5) * 1.1, (0.75 + r() * 0.5) * Math.min(1, 0.4 + f * 4), s * 0.75 + (r() - 0.5) * 1.1); // its fans stand upright, but at the foot
         else if (kind === 'willow') dir.set(c * 0.3 + (r() - 0.5) * 0.7, -1.6 - r(), s * 0.3 + (r() - 0.5) * 0.7);
         dir.normalize();
         hang(V().copy(bough).addScaledVector(dir, reach * (kind === 'pine' ? 0.05 : 0.1 + r() * 0.2)), dir, bough);
@@ -115,9 +131,7 @@ function grow(kind, { limbs, boughs, sprays, spray, needles }, seed, thin) {
 
 // Two sprays side by side, growing upwards: broad lobed leaves along a twig, and needles.
 function leafSheet() {
-  const S = 512, cv = document.createElement('canvas'), r = rng(31);
-  cv.width = S * 2; cv.height = S;
-  const c = cv.getContext('2d');
+  const S = 512, c = paper(S * 2, S), r = rng(31);
   c.lineCap = 'round';
   const leaf = (x, y, a, len) => {
     c.save(); c.translate(x, y); c.rotate(a);
@@ -206,6 +220,11 @@ varying float vDepth;
 varying float vLeaf;
 ${HAZE}
 ${SUN_GLSL}
+#ifdef EVENING
+const vec3 SKY = vec3(0.42, 0.6, 1.0), BARK = vec3(0.6, 0.62, 0.56); // the wood under the leaves hardly sees the sky, but the grass and the leaves
+#else
+const vec3 SKY = vec3(0.8, 0.95, 1.05), BARK = vec3(0.95, 1.0, 1.0); // light of the sky on the leaves, and on the wood
+#endif
 void main() {
   vec4 t = texture2D(map, vUv);
   vec3 V = cameraPosition - vWorld;
@@ -218,7 +237,7 @@ void main() {
   vec3 T = normalize(cross(vec3(0.0, 1.0, 0.01), N));
   N = normalize(N + T * bump.x * 0.9 + cross(N, T) * bump.y * 0.9);
   float sun = max(dot(N, sunDir), 0.0) * sunAt(vWorld + vN * 5.0 + sunDir * 6.0);
-  vec3 c = t.rgb * (sun * SUNLIGHT + (0.3 + 0.35 * (N.y * 0.5 + 0.5)) * vec3(0.95, 1.0, 1.0) * mix(1.0, shut, 0.6));
+  vec3 c = t.rgb * (sun * sunLight + (0.3 + 0.35 * (N.y * 0.5 + 0.5)) * BARK * mix(1.0, shut, 0.6));
   gl_FragColor = vec4(haze(c, -V, dist, sunDir), 1.0);
 #else
   // far away the averaged leaves let everything through: give them their thickness back
@@ -237,41 +256,48 @@ void main() {
   float through = (0.25 + 0.9 * pow(max(dot(-V, sunDir), 0.0), 2.0)) * seen;
   float sky = (N.y * 0.5 + 0.5) * shut;
   vec3 leaf = t.rgb * vTone * mix(vec3(0.72, 0.82, 0.66), vec3(1.18, 1.12, 0.95), vLeaf);
-  vec3 c = leaf * (sun * SUNLIGHT * 0.85 + (0.1 + sky * 0.6) * vec3(0.8, 0.95, 1.05)) + leaf * vec3(1.3, 1.25, 0.5) * through * 0.6;
-  c += SUNLIGHT * pow(max(dot(reflect(-sunDir, N), V), 0.0), 10.0) * 0.035 * seen; // waxy shine
+#ifdef EVENING
+  leaf *= vec3(1.12, 1.0, 0.66);
+  vec3 past = sunLight * vec3(1.5, 1.05, 0.24) * 0.42;
+#else
+  vec3 past = vec3(1.3, 1.25, 0.5) * 0.6;
+#endif
+  vec3 c = leaf * (sun * sunLight * 0.85 + (0.1 + sky * 0.6) * SKY + past * through);
+  c += sunLight * pow(max(dot(reflect(-sunDir, N), V), 0.0), 10.0) * 0.035 * seen; // waxy shine
   gl_FragColor = vec4(haze(c, -V, dist, sunDir), a);
 #endif
 }`;
 
-// light: small screens and slow machines, which keep the far version everywhere.
+// light: small screens and slow machines, which never have all the leaves.
 export class Trees {
   constructor(entities, sun, sunDir, time, light) {
     this.group = new THREE.Group();
+    this.light = light;
     this.near = []; // per batch of trees: its detailed meshes and its simple ones
-    const trees = entities.filter((e) => e.classname === 'env_tree');
+    const trees = entities.filter((e) => e.classname === 'env_tree' || e.classname === 'env_shrub'); // the second: out of reach, closes a gap; it has no trunk in the map, nor a shadow in its light
     if (!trees.length) return;
-    const map = this.map = leafSheet(), bark = photoMaterial('bark'), r = rng(5);
+    const map = this.map = leafSheet(), bark = photoMaterial('bark'), r = rng(5), defines = dressed();
     const common = { ...sun.uniforms, sunDir: { value: sunDir }, time };
-    const leaves = new THREE.ShaderMaterial({ uniforms: { ...common, map: { value: map } }, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, alphaToCoverage: true });
-    const wood = new THREE.ShaderMaterial({ uniforms: { ...common, map: { value: bark.color }, relief: { value: bark.relief } }, defines: { WOOD: 1 }, vertexShader: VERT, fragmentShader: FRAG });
-    const up = new THREE.Vector3(0, 1, 0);
+    const leaves = new THREE.ShaderMaterial({ uniforms: { ...common, map: { value: map } }, defines, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, alphaToCoverage: true });
+    const wood = new THREE.ShaderMaterial({ uniforms: { ...common, map: { value: bark.color }, relief: { value: bark.relief } }, defines: { ...defines, WOOD: 1 }, vertexShader: VERT, fragmentShader: FRAG });
     for (const [kind, look] of Object.entries(KINDS)) {
       const list = trees.filter((e) => e.kind === kind);
       for (let v = 0; v < look.variants; v++) {
         const spots = list.filter((_, i) => i % look.variants === v).map((e) => {
           const [x, y, z] = e.origin.split(/\s+/).map(Number), h = Number(e.height), k = (0.85 + r() * 0.3) * (kind === 'bush' ? 0.72 : 1);
           return {
-            m: new THREE.Matrix4().compose(new THREE.Vector3(x, z, -y), new THREE.Quaternion().setFromAxisAngle(up, (Number(e.angles.split(/\s+/)[1]) * Math.PI) / 180), new THREE.Vector3(h, h, h)),
+            // none grows quite straight, nor quite round
+            m: new THREE.Matrix4().compose(new THREE.Vector3(x, z, -y), new THREE.Quaternion().setFromEuler(new THREE.Euler((r() - 0.5) * 0.09, (Number(e.angles.split(/\s+/)[1]) * Math.PI) / 180, (r() - 0.5) * 0.09, 'YXZ')), new THREE.Vector3(h * (0.9 + r() * 0.2), h, h * (0.9 + r() * 0.2))),
             tone: new THREE.Color().setRGB(k * (0.86 + r() * 0.34), k, k * (0.75 + r() * 0.35)), x, z: -y,
             ball: new THREE.Sphere(new THREE.Vector3(x, z + h / 2, -y), h * Math.hypot(0.5, crown(kind, 1).r) * 1.15 + 10), // with its leaves in the wind
           };
         });
         if (!spots.length) continue;
-        const meshes = (light ? [6] : [1, 6]).map((thin) => grow(kind, look, v, thin).map((g, i) => {
+        const meshes = (light ? [SIMPLE, SIMPLEST] : [1, SIMPLE]).map((thin) => grow(kind, look, v, thin).map((g, i) => {
           const mesh = new THREE.InstancedMesh(g, i ? wood : leaves, spots.length);
           mesh.setColorAt(0, spots[0].tone); // creates the colours
           mesh.frustumCulled = false;
-          mesh.userData.leaves = !i;
+          mesh.userData.leaves = !i && (look.needles ? 'needles' : 'leaves'); // see sun.js
           this.group.add(mesh);
           return mesh;
         }));
@@ -281,12 +307,12 @@ export class Trees {
     this.place(null);
   }
 
-  // Shares the trees between the two versions. eye null: all detailed, for the shadows.
+  // Shares the trees between the two versions. eye null: all in the first one, for the shadows.
   place(eye) {
     for (const { spots, meshes } of this.near) {
       const count = meshes.map(() => 0);
       for (const s of spots) {
-        const k = meshes.length < 2 || !eye || Math.hypot(s.x - eye.x, s.z - eye.z) < NEAR ? 0 : 1;
+        const k = !eye || Math.hypot(s.x - eye.x, s.z - eye.z) < NEAR ? 0 : 1;
         for (const mesh of meshes[k]) { mesh.setMatrixAt(count[k], s.m); mesh.setColorAt(count[k], s.tone); }
         count[k]++;
       }
@@ -296,13 +322,19 @@ export class Trees {
     this.seen = null;
   }
 
-  // Low quality: the simple version everywhere, and only the trees in view.
-  placeSeen(frustum, occlusion) {
-    for (const { spots } of this.near) for (const s of spots) s.test ??= occlusion.add(s.ball.getBoundingBox(new THREE.Box3()));
-    const seen = this.near.map(({ spots }) => spots.filter((s) => !s.test.hidden && frustum.intersectsSphere(s.ball)));
+  // Low and medium quality: the simple version, on a phone the simplest far away, and only the trees in view.
+  placeSeen(frustum, occlusion, eye) {
+    for (const { spots } of this.near) for (const s of spots) {
+      s.test ??= occlusion.add(s.ball.getBoundingBox(new THREE.Box3()));
+      s.far = Math.hypot(s.x - eye.x, s.z - eye.z) > FAR * (s.far ? 0.95 : 1.05); // not back and forth at each step
+    }
+    const seen = this.near.flatMap(({ spots }) => {
+      const list = spots.filter((s) => !s.test.hidden && !s.test.out && frustum.intersectsSphere(s.ball));
+      return this.light ? [list.filter((s) => !s.far), list.filter((s) => s.far)] : [[], list];
+    });
     if (this.seen?.every((list, i) => list.length === seen[i].length && list.every((s, k) => s === seen[i][k]))) return;
     this.near.forEach(({ meshes }, i) => meshes.forEach((pair, k) => {
-      const list = k === meshes.length - 1 ? seen[i] : [];
+      const list = seen[i * 2 + k];
       for (const mesh of pair) {
         list.forEach((s, j) => { mesh.setMatrixAt(j, s.m); mesh.setColorAt(j, s.tone); });
         mesh.count = list.length;
@@ -316,5 +348,5 @@ export class Trees {
 
   update(camera) { if (!this.eye || this.eye.distanceTo(camera.position) > 120) this.place(camera.position); }
 
-  dispose() { this.map?.dispose(); }
+  dispose() { this.map.dispose(); }
 }

@@ -16,7 +16,6 @@ export const LIFT = {
   fall: 1.1, weight: 1.8,  // speed and acceleration of the way down, when fresh
   heavier: 0.6,            // how much more without energy
 };
-export const LIFT_REACH = 95; // from the middle of the bench, on the plan
 const DT = 1 / 64;
 
 export const newSet = () => ({ ticks: 0, h: 1, v: 0, energy: 100, reps: 0, low: false, still: 0, push: false, begun: false, over: false });
@@ -53,14 +52,4 @@ export function stepSet(s) {
 export function findBenches(entities) {
   return entities.filter((e) => e.classname === 'env_prop' && e.kind === 'benchPress')
     .map((e) => ({ at: e.origin.split(/\s+/).map(Number), yaw: Number(e.angles?.split(/\s+/)[1] ?? 0) }));
-}
-
-// The bench within reach of someone standing there, by index, or -1.
-export function benchNear(benches, [x, y, z]) {
-  let best = -1, least = LIFT_REACH;
-  benches.forEach(({ at }, i) => {
-    const d = Math.hypot(at[0] - x, at[1] - y);
-    if (d < least && Math.abs(at[2] + 36 - z) < 40) { least = d; best = i; }
-  });
-  return best;
 }

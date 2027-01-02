@@ -1,6 +1,6 @@
 //! The bench press of the weight room. The twin of `shared/benchpress.js`, where the rules are explained.
 use crate::mapdata::{Entity, numbers};
-use crate::math::{V3, hypot};
+use crate::math::V3;
 
 pub const LOW: f64 = 0.25;
 pub const REST: f64 = 3.0;
@@ -15,7 +15,6 @@ pub const TIRED: f64 = 0.5;
 pub const FALL: f64 = 1.1;
 pub const WEIGHT: f64 = 1.8;
 pub const HEAVIER: f64 = 0.6;
-pub const REACH: f64 = 95.0;
 const DT: f64 = 1.0 / 64.0;
 
 /// A set: repetitions until there is no energy left.
@@ -91,9 +90,4 @@ impl Set {
 pub fn find_benches(entities: &[Entity]) -> Vec<V3> {
     let benches = entities.iter().filter(|e| e.get("classname") == Some("env_prop") && e.get("kind") == Some("benchPress"));
     benches.filter_map(|e| numbers(e.get("origin")?).try_into().ok()).collect()
-}
-
-/// Whether someone standing at `o` can reach the bench.
-pub fn in_reach(bench: V3, o: V3) -> bool {
-    hypot(&[bench[0] - o[0], bench[1] - o[1]]) < REACH && (bench[2] + 36.0 - o[2]).abs() < 40.0
 }

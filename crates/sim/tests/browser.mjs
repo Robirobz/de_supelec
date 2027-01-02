@@ -2,9 +2,9 @@
 import fs from 'node:fs';
 import * as C from '../../../shared/constants.js';
 import { MAPS, DEFAULT_MAP } from '../../../shared/maps.js';
-import { ACTS, CAMPUS, LOOKS, TALK_REACH } from '../../../shared/campus.js';
-import { PLACES } from '../../../shared/places.js';
-import { LIFT, LIFT_REACH, findBenches, newSet, stepSet } from '../../../shared/benchpress.js';
+import { ACTS, CAMPUS, EAT_MS, GATES, LOOKS, PIZZA_REACH, TALK_REACH } from '../../../shared/campus.js';
+import { OUTLINES, PLACES } from '../../../shared/places.js';
+import { LIFT, findBenches, newSet, stepSet } from '../../../shared/benchpress.js';
 import { POUR_MS } from '../../../shared/cafeteria.js';
 import { DIST_EPSILON, World } from '../../../shared/collision.js';
 import { Doors } from '../../../shared/doors.js';
@@ -23,7 +23,7 @@ const pick = (list) => list[int(list.length)];
 
 say({
   TICK_RATE: C.TICK_RATE, SNAPSHOT_EVERY: C.SNAPSHOT_EVERY, MAX_UNLAG_MS: C.MAX_UNLAG_MS, CLOSE_IDLE: C.CLOSE_IDLE, SMOKE_LIFE: C.SMOKE_LIFE,
-  VIEW: [C.VIEW_STAND, C.VIEW_DUCK], HULLS: [C.PLAYER_MINS, C.PLAYER_MAXS], HITGROUP_MULT: C.HITGROUP_MULT, DIST_EPSILON, POUR_MS, TALK_REACH,
+  VIEW: [C.VIEW_STAND, C.VIEW_DUCK], HULLS: [C.PLAYER_MINS, C.PLAYER_MAXS], HITGROUP_MULT: C.HITGROUP_MULT, DIST_EPSILON, POUR_MS, TALK_REACH, PIZZA_REACH, EAT_MS,
   BTN, MOVE: C.MOVE, RULES: C.RULES, EQUIPMENT_FLAGS: C.EQUIPMENT_FLAGS, SHIELD: C.SHIELD,
   THROW: [C.THROW_WINDUP, C.THROW_RECOVERY, C.SHIELD_TIME],
   PRICES: [C.EQUIP.vest.price, C.EQUIP.defuser.price, C.equipPrice('vesthelm', 99), C.equipPrice('vesthelm', 100)],
@@ -31,7 +31,8 @@ say({
     w.reload ?? 0, w.speed, w.scopedSpeed ?? 0, w.deploy ?? 0.75, w.team ?? 0, w.pellets ?? 0, w.limit ?? 0, !!w.optic, !!w.suppressed,
     w.burst && [w.burst.cycle, w.burst.count, w.burst.gap, w.burst.dmg, w.burst.range, w.burst.spread], w.silencer && [w.silencer.dmg, w.silencer.range, w.silencer.time]].map((v) => v ?? null)),
   MAPS: Object.entries(MAPS).map(([id, m]) => [id, m.file, !!m.stroll]), DEFAULT_MAP,
-  LIFT, LIFT_REACH, CAMPUS, LOOKS: LOOKS.map(([name]) => name), ACTS, PLACES: PLACES.map(([name, x0, y0, x1, y1, low = -1e9, high = 1e9]) => [name, x0, y0, x1, y1, low, high]),
+  LIFT, CAMPUS, LOOKS: LOOKS.map(([name]) => name), ACTS, PLACES: PLACES.map(([name, x0, y0, x1, y1, low = -1e9, high = 1e9]) => [name, x0, y0, x1, y1, low, high]),
+  OUTLINES: Object.entries(OUTLINES), GATES: Object.entries(GATES).flatMap(([map, gates]) => gates.map((g) => [map, g.to, ...g.at, g.yaw, g.look])),
 });
 
 // An event, reduced to what the server uses of it.
@@ -56,7 +57,7 @@ for (const id of Object.keys(MAPS)) {
   const near = (o, r) => o.map((v, k) => v + rnd(-r, r) * (k === 2 ? 0.3 : 1));
 
   for (let i = 0; i < 25; i++) {
-    const unarmed = id === 'campus' && i % 2 === 0, plants = id !== 'campus' && i % 5 === 0;
+    const unarmed = !!MAPS[id].stroll && i % 2 === 0, plants = !MAPS[id].stroll && i % 5 === 0;
     const start = i % 5 === 1 ? [...pick(world.spawns[1]).origin] : spot(plants ? (o) => !!world.inBombTarget(o) : undefined);
     const guns = plants ? ['c4'] : [pick(WEAPON_IDS), pick(WEAPON_IDS), 'usp'].filter((w) => w !== 'c4' && w !== 'knife');
     const box = near(start, 90), bomb = i % 5 === 2 ? start : null, shotSeed = int(1e9);
@@ -94,6 +95,19 @@ for (const id of Object.keys(MAPS)) {
     }
   }
 
+  // Down the stairs of the RU, at each speed: without a weapon the feet follow the steps, with one the player falls from each to the next.
+  if (id === 'campus') for (const speed of [0, BTN.WALK, BTN.SPRINT]) for (const unarmed of [true, false]) {
+    const s = newSimState(), start = [610, -1100, 274], box = [610, 0, 54];
+    s.origin = [...start]; s.time = 10;
+    giveWeapon(s, 'usp'); deploy(s, 'usp');
+    say({ map: id, start, guns: ['usp'], hand: 'usp', box, bomb: null, unarmed, seed: 1 });
+    for (let seq = 1; seq <= 240; seq++) {
+      const c = { seq, buttons: BTN.FORWARD | speed, yaw: 90, pitch: 10, slot: 0 };
+      const events = simulateCmd(s, c, { world, boxes: [{ id: 7, ...playerBox(box, false) }], frozen: false, unarmed, seed: 1, inBombTarget: (o) => !!world.inBombTarget(o), bomb: null });
+      say({ c: [c.seq, c.buttons, c.pitch, c.yaw, c.slot], s: packSimState(s), e: events.map((e) => [e.type, event(e)]).filter(([, v]) => v) });
+    }
+  }
+
   const trace = (t) => [t.fraction, +t.startsolid, ...t.endpos, ...t.normal, t.ent, +!!t.sky];
   for (let i = 0; i < 1500; i++) {
     const from = spot(), to = near(from, pick([5, 60, 800])), hull = int(2), body = near(from, 60), d = to.map((v, k) => v - from[k]), n = Math.hypot(...d);
@@ -105,7 +119,11 @@ for (const id of Object.keys(MAPS)) {
   for (let i = 0; i < 300 && doors.all.size; i++) {
     const state = Object.fromEntries([...doors.all.keys()].filter(() => rnd() < 0.6).map((n) => [n, { open: rnd() < 0.5, at: int(600) }]));
     doors.state = state; doors.move(600);
-    say({ map: id, doors: state, now: 600, leaves: [...doors.all.values()].flatMap((d) => d.leaves.map((l) => [l.index, l.angle, +l.moving, ...l.mins, ...l.maxs])) });
+    const looks = [...doors.all.values()].map((d) => { // somebody by each door, who looks at it or beside it
+      const o = [rnd(d.min[0] - 90, d.max[0] + 90), rnd(d.min[1] - 90, d.max[1] + 90), d.min[2] + 37], view = { pitch: rnd(-20, 40), yaw: Math.atan2((d.min[1] + d.max[1]) / 2 - o[1], (d.min[0] + d.max[0]) / 2 - o[0]) * 180 / Math.PI + rnd(-60, 60) };
+      return [o[0], o[1], o[2] + 28, view.pitch, view.yaw, doors.facing({ origin: o, viewOfs: 28 }, view)?.name ?? null];
+    });
+    say({ map: id, doors: state, now: 600, looks, leaves: [...doors.all.values()].flatMap((d) => d.leaves.map((l) => [l.index, l.angle, +l.moving, ...l.mins, ...l.maxs])) });
   }
 }
 process.stdout.write(out);

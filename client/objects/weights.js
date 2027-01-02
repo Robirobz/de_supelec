@@ -18,7 +18,7 @@ function barbell(m) {
   m.use(STEEL); m.turn([9.5, 0, 39], [[0, -43], [1.1, -43], [1.1, -25.6], [1.6, -25.6], [1.6, -25], [0.6, -25], [0.6, 25], [1.6, 25], [1.6, 25.6], [1.1, 25.6], [1.1, 43], [0, 43]], 14, 1);
 }
 
-// Bench press, its head and the barbell towards +x. On the campus the bar is drawn apart, to be lifted: client/benchpress.js.
+// Bench press, its head and the barbell towards +x. On the campus the bar is drawn apart, to be lifted: client/games/muscu/.
 function benchPress(m, r, look) {
   if (look !== 'sans la barre') barbell(m);
   if (look === 'barre seule') return;

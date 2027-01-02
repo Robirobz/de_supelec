@@ -7,7 +7,7 @@ import { MAPS } from '../shared/maps.js';
 import { World, DIST_EPSILON } from '../shared/collision.js';
 import { BTN } from '../shared/constants.js';
 import { newPlayerState, playerMove, moveFromButtons } from '../shared/pmove.js';
-import { build, readSources } from '../tools/map/compile.mjs';
+import { build, faceLight, readSources } from '../tools/map/compile.mjs';
 
 export function openMap(id) {
   const map = parseMap(fs.readFileSync(new URL(`../maps/${MAPS[id].file}.dsm`, import.meta.url)));
@@ -20,6 +20,9 @@ export function assertUpToDate({ id, map }) {
   // not assert.deepEqual: on buffers this large, writing out the differences takes tens of gigabytes
   const stale = ['planes', 'brushes', 'verts', 'faceInts', 'faceFloats'].filter((k) => !Buffer.from(map[k].buffer).equals(Buffer.from(fresh[k].buffer)));
   if (!isDeepStrictEqual(map.entities, fresh.entities)) stale.push('entities');
+  const lighting = map.lighting ?? fs.readFileSync(new URL(`../maps/${MAPS[id].file}.light`, import.meta.url)); // apart for the campus
+  if (lighting.length !== fresh.lighting.length) stale.push('lighting');
+  else if (!Buffer.from(map.faceLight).equals(Buffer.from(faceLight({ faceInts: map.faceInts, lighting })))) stale.push('faceLight');
   assert.equal(stale.join(', '), '', 'the compiled map differs from its sources: run npm run map');
 }
 
@@ -61,7 +64,7 @@ export function stroll({ world }, ...points) {
 export const near = (a, b, what = 'height') => assert.ok(Math.abs(a - b) < 4, `${what}: ${a}, expected ${b}`);
 
 // Whatever a player looks at is drawn: rays from the places in walk, in every direction.
-export function assertNoHole({ map, world }, walk, rays = 60000) {
+export function assertNoHole({ map, world }, walk, rays = 60000, towards = null) {
   const byPlane = new Map(), m = map.models[0];
   for (let f = m.firstface; f < m.firstface + m.numfaces; f++) {
     const o = f * FACE_FLOATS, n = [...map.faceFloats.subarray(o, o + 3)], v = map.faceInts[f * FACE_INTS];
@@ -77,14 +80,15 @@ export function assertNoHole({ map, world }, walk, rays = 60000) {
     });
   });
   // furniture and cars: invisible blocks here, drawn by client/objects
-  const wide = { car: 90, counter: 90, oven: 120, cafeFitout: 190, range: 88, trayReturn: 78 }; // the largest: how far they reach from their middle
+  const wide = { car: 93, counter: 90, oven: 120, cafeFitout: 190, range: 88, trayReturn: 78, coopebar: 108 }; // the largest: how far they reach from their middle
   const tall = { board: 98, oven: 142, range: 109 }; // the tallest: the flue of the oven goes up to the ceiling, the range has its hood
   const props = map.entities.filter((e) => e.classname === 'env_prop').map((e) => ({ at: e.origin.split(' ').map(Number), reach: wide[e.kind] ?? 70, top: tall[e.kind] ?? 95 }));
   const furniture = (p) => props.some(({ at, reach, top }) => Math.hypot(p[0] - at[0], p[1] - at[1]) < reach && p[2] > at[2] - 1 && p[2] < at[2] + top);
   const holes = [];
   for (let i = 0; i < rays; i++) {
     const p = walk[Math.floor(rnd(0, walk.length))], eye = [p[0], p[1], p[2] + 28];
-    const a = rnd(0, Math.PI * 2), z = rnd(-1, 1), c = Math.sqrt(1 - z * z);
+    let a = rnd(0, Math.PI * 2), z = rnd(-1, 1), c = Math.sqrt(1 - z * z);
+    if (towards) { const [x, y, h] = eye.map((v, k) => rnd(towards[0][k], towards[1][k]) - v), l = Math.hypot(x, y, h); a = Math.atan2(y, x); z = h / l; c = Math.hypot(x, y) / l; }
     const t = world.sets[0].trace(eye, [eye[0] + Math.cos(a) * c * 24000, eye[1] + Math.sin(a) * c * 24000, eye[2] + z * 24000], null);
     // the trace stops a hair before the surface; along a wall that hair is long, so go to the surface itself
     const d = [Math.cos(a) * c, Math.sin(a) * c, z], along = DIST_EPSILON / -(d[0] * t.normal[0] + d[1] * t.normal[1] + d[2] * t.normal[2]);
@@ -92,4 +96,23 @@ export function assertNoHole({ map, world }, walk, rays = 60000) {
     if (t.fraction === 1 || !drawn(hit, t.normal) && !furniture(hit)) holes.push(`${eye.map(Math.round)} -> ${t.fraction === 1 ? 'outside' : t.endpos.map(Math.round)}`);
   }
   assert.deepEqual(holes.slice(0, 20), [], `${holes.length} rays see through`);
+}
+
+// The corners beside the lecture theatres by the south entrance: lawn up to the wall, and nothing over it but the sky.
+export function assertBareCorners({ map, world }) {
+  const lawns = Array.from({ length: map.models[0].numfaces }, (_, i) => map.models[0].firstface + i).filter((f) => map.textures[map.faceInts[f * FACE_INTS + 2]].name === 'grass').map((f) => { const n = [...map.faceFloats.subarray(f * FACE_FLOATS, f * FACE_FLOATS + 3)], v = map.faceInts[f * FACE_INTS] * 3; return { n, out: n[0] * map.verts[v] + n[1] * map.verts[v + 1] + n[2] * map.verts[v + 2] }; });
+  const line = (x0, x1, y0, y1) => { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 40); return Array.from({ length: n + 1 }, (_, i) => [x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n]); };
+  for (const [name, points, wall] of [
+    ['south of the Mesny theatre', [...line(-1840, -1117, -1823, -1823), ...line(-1117, -1117, -1840, -2100)], [[-1856, -2110, 190], [-1095, -1801, 460]]],
+    ['north of the Mesny theatre', [...line(-1840, -1540, -1038, -1038), ...line(-1541, -1541, -1020, -820)], [[-1856, -1060, 190], [-1496, -820, 460]]],
+    ['south of the Boucherot theatre', [...line(1215, 1960, -1823, -1823), ...line(1215, 1215, -1840, -2100)], [[1193, -2110, 190], [1991, -1801, 460]]],
+  ]) {
+    const eyes = points.map(([x, y]) => {
+      const down = world.playerTrace([x, y, 340], [x, y, 0], 0), feet = down.endpos[2] - 36, up = world.sets[0].trace([x, y, feet + 1], [x, y, 3000], null);
+      assert.ok(!down.startsolid && lawns.some((n) => [[x, y], [x + 15.9, y], [x - 15.9, y], [x, y + 15.9], [x, y - 15.9]].some(([a, b]) => Math.abs(n.out - n.n[0] * a - n.n[1] * b - n.n[2] * feet) < 1)), `${name}, at ${Math.round(x)} ${Math.round(y)} one stands at ${Math.round(feet)}, not on the lawn`);
+      assert.ok(up.fraction === 1 || up.endpos[2] > 1100, `${name}, at ${Math.round(x)} ${Math.round(y)} there is a roof at ${Math.round(up.endpos[2])}`);
+      return down.endpos;
+    });
+    assertNoHole({ map, world }, eyes, 3000, wall);
+  }
 }

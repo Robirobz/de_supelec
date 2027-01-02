@@ -82,15 +82,17 @@ fn constants() -> Value {
     let place =
         |p: &campus::Place| json!([p.name, p.min[0], p.min[1], p.max[0], p.max[1], p.feet[0].max(-1e9), p.feet[1].min(1e9)]);
     let mut all = json!({
-        "TICK_RATE": TICK_RATE, "SNAPSHOT_EVERY": SNAPSHOT_EVERY, "MAX_UNLAG_MS": MAX_UNLAG_MS, "CLOSE_IDLE": CLOSE_IDLE, "SMOKE_LIFE": SMOKE_LIFE,
+        "TICK_RATE": TICK_RATE, "SNAPSHOT_EVERY": SNAPSHOT_EVERY, "MAX_UNLAG_MS": MAX_UNLAG_MS, "CLOSE_IDLE": CLOSE_IDLE, "CLOSE_AGAIN": CLOSE_AGAIN, "SMOKE_LIFE": SMOKE_LIFE,
         "VIEW": [VIEW_STAND, VIEW_DUCK], "HULLS": [PLAYER_MINS, PLAYER_MAXS], "HITGROUP_MULT": groups.map(HitGroup::multiplier),
         "DIST_EPSILON": DIST_EPSILON, "POUR_MS": sim::cafeteria::POUR_MS, "TALK_REACH": campus::TALK_REACH,
+        "PIZZA_REACH": campus::PIZZA_REACH, "EAT_MS": campus::EAT_MS,
         "THROW": [THROW_WINDUP, THROW_RECOVERY, SHIELD_TIME],
         "PRICES": [VEST_PRICE, DEFUSER_PRICE, vesthelm_price(99), vesthelm_price(100)],
         "WEAPONS": WEAPONS.iter().map(weapon).collect::<Vec<_>>(),
         "MAPS": MAPS.iter().map(|m| json!([m.id, m.file, m.stroll])).collect::<Vec<_>>(), "DEFAULT_MAP": MAPS[0].id,
-        "CAMPUS": { "map": MAPS[sim::maps::CAMPUS].id, "maxPlayers": campus::MAX_PLAYERS, "walk": campus::WALK, "speed": campus::SPEED, "sprint": campus::SPRINT },
-        "LOOKS": LOOKS, "ACTS": ACTS, "PLACES": PLACES.iter().map(place).collect::<Vec<_>>(),
+        "CAMPUS": { "map": MAPS[*sim::maps::CAMPUS].id, "maxPlayers": campus::MAX_PLAYERS, "walk": campus::WALK, "speed": campus::SPEED, "sprint": campus::SPRINT },
+        "LOOKS": LOOKS, "ACTS": ACTS, "PLACES": PLACES.iter().map(place).collect::<Vec<_>>(), "OUTLINES": *campus::OUTLINES,
+        "GATES": campus::GATES.iter().map(|g| json!([g.map, g.to, g.at[0], g.at[1], g.at[2], g.yaw, g.look])).collect::<Vec<_>>(),
         "EQUIPMENT_FLAGS": { "CARRY": flags::CARRY, "GUARD": flags::GUARD, "PIN": flags::PIN, "THROW": flags::THROW },
         "SHIELD": { "forward": shield::FORWARD, "halfWidth": shield::HALF_WIDTH, "halfHeight": shield::HALF_HEIGHT, "standing": shield::STANDING, "crouched": shield::CROUCHED },
         "BTN": { "ATTACK": btn::ATTACK, "ATTACK2": btn::ATTACK2, "JUMP": btn::JUMP, "DUCK": btn::DUCK, "USE": btn::USE, "RELOAD": btn::RELOAD, "WALK": btn::WALK,
@@ -106,10 +108,9 @@ fn constants() -> Value {
         "chestCost": press::CHEST_COST, "chestDrain": press::CHEST_DRAIN, "up": press::UP, "push": press::PUSH, "tired": press::TIRED,
         "fall": press::FALL, "weight": press::WEIGHT, "heavier": press::HEAVIER,
     });
-    all["LIFT_REACH"] = json!(press::REACH);
     all["RULES"] = json!({
         "maxPlayers": rules::MAX_PLAYERS, "maxPerTeam": rules::MAX_PER_TEAM, "awayAfter": rules::AWAY_AFTER, "idleKick": rules::IDLE_KICK,
-        "idleWarning": rules::IDLE_WARNING, "startMoney": rules::START_MONEY, "maxMoney": rules::MAX_MONEY, "warmupMoney": rules::WARMUP_MONEY,
+        "idleWarning": rules::IDLE_WARNING, "comeBack": rules::COME_BACK, "startMoney": rules::START_MONEY, "maxMoney": rules::MAX_MONEY, "warmupMoney": rules::WARMUP_MONEY,
         "freezeTime": rules::FREEZE_TIME, "roundTime": rules::ROUND_TIME, "buyTime": rules::BUY_TIME, "roundEndTime": rules::ROUND_END_TIME,
         "bombTimer": rules::BOMB_TIMER, "plantTime": rules::PLANT_TIME, "defuseTime": rules::DEFUSE_TIME, "defuseTimeKit": rules::DEFUSE_TIME_KIT,
         "winRounds": rules::WIN_ROUNDS, "killReward": rules::KILL_REWARD, "winElim": rules::WIN_ELIM, "winBomb": rules::WIN_BOMB, "winTime": rules::WIN_TIME,
@@ -211,6 +212,11 @@ fn leaves(world: &mut World, doors: &mut Doors, l: &Value, place: &str) {
     };
     let server: Vec<_> = doors.all.iter().flat_map(|d| d.leaves.iter().map(leaf)).collect();
     check(&format!("{place}, doors {}", l["doors"]), &l["leaves"], &json!(server));
+    for look in l["looks"].as_array().unwrap() {
+        let n = |i: usize| look[i].as_f64().unwrap();
+        let facing = doors.facing(world, [n(0), n(1), n(2)], n(3), n(4)).map(|i| &doors.all[i].name);
+        check(&format!("{place}, {look}, doors {}", l["doors"]), &look[5], &json!(facing));
+    }
 }
 
 /// A set at the bench press: the ticks when the player pushed or let go, then the bar after each tick.
@@ -269,5 +275,5 @@ fn the_browser_and_the_server_compute_the_same() {
             done[2] += 1;
         }
     }
-    assert_eq!(done, [25 * 3 * 240, 1500 * 3, 300, 40]);
+    assert_eq!(done, [(25 * MAPS.len() + 6) * 240, 1500 * MAPS.len(), 300, 40]);
 }

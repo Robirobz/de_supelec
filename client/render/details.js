@@ -24,6 +24,9 @@ export const PALETTE = [
   [[136, 12, 16], 0.12, 0, 'paintRed'], [[20, 46, 104], 0.12, 0, 'paintBlue'], [[128, 132, 138], 0.16, 0.5, 'paintGrey'], [[226, 226, 224], 0.12, 0, 'paintWhite'], [[14, 15, 17], 0.1, 0, 'paintBlack'],
   [[9, 11, 13], 0.03, 0, 'glass'], [[20, 44, 26], 0.06, 0, 'glassGreen'], [[58, 28, 10], 0.06, 0, 'glassBrown'], [[214, 220, 226], 0.05, 0.5, 'lens'], [[150, 10, 12], 0.08, 0, 'tail'],
   [[186, 112, 48], 0.6, 0, 'crust'], [[52, 28, 16], 0.35, 0, 'chocolate'], [[178, 40, 22], 0.45, 0, 'tomato'], [[232, 186, 84], 0.5, 0, 'cheese'], [[96, 142, 48], 0.6, 0, 'salad'], [[34, 30, 28], 0.35, 0, 'olive'], [[255, 96, 20], 0.5, 0, 'ember'],
+  // the trims, see trim.js
+  [[178, 174, 164], 0.8, 0, 'coping'], [[196, 191, 178], 0.75, 0, 'nosing'], [[150, 146, 137], 0.85, 0, 'kerb'], [[104, 101, 96], 0.8, 0, 'plinth'], [[190, 187, 178], 0.75, 0, 'shaft'], [[206, 199, 186], 0.45, 0, 'skirting'], [[228, 224, 214], 0.6, 0, 'cornice'],
+  [[186, 188, 188], 0.38, 0.55, 'aluminium'], [[46, 38, 31], 0.72, 0.2, 'bronze'], [[92, 96, 98], 0.06, 0.88, 'glazing'], [[140, 134, 121], 0.16, 0.15, 'blind'], [[30, 27, 24], 0.14, 0.2, 'spandrel'], [[74, 52, 38], 0.5, 0, 'doorway'], [[36, 40, 47], 0.6, 0, 'slate'], [[226, 223, 214], 0.5, 0, 'joinery'], [[142, 139, 130], 0.75, 0, 'panel'], [[82, 74, 50], 0.95, 0, 'soil'], [[84, 100, 34], 0.8, 0, 'weed'], [[112, 122, 48], 0.8, 0, 'weed2'], [[150, 138, 84], 0.8, 0, 'straw'],
 ];
 const WHITE = 0, DARK = 1, CONCRETE = 2, STEEL = 3, CASING = 4, RIM = 5, RUBBER = 6, RED = 7;
 export const COLORS = { white: WHITE, steel: STEEL, black: RUBBER, red: RED, dark: DARK, oak: 8, blue: 9, cream: 10, leaf: 11, leaf2: 12 };
@@ -40,7 +43,7 @@ const WINDOWS = {
   facade: { panes: [0, 1, 2, 3].map((i) => [i / 4, 0.01, 0.25, 0.42]), color: DARK, frame: 2.5, out: 3, sill: 7 },
   vitres_nord: { panes: [0, 1, 2, 3].map((i) => [i / 4, 0.23, 0.25, 0.47]), color: DARK, frame: 2, out: 2.5, sill: 3 },
 };
-const DOORS = new Set(['c1a1_dr1b', 'c1a3firedr01', 'core_urban_090']);
+const DOORS = new Set(['c1a1_dr1b', 'c1a3firedr01', 'core_urban_090', 'poly_door']);
 
 // Calls box(face, centre, half sizes along [across the face, up, outwards], axes, colour) and
 // disc(face, centre, radius, thickness, axes, colour). blocked(a, b): whether something solid stands between two points.
@@ -106,5 +109,41 @@ export function addDetails(map, fi, box, disc, blocked, hinge = null) {
   const c = 3.2; // casing, on the wall around the door
   for (const [xa, xb, ya, yb] of [[a0 - c, a0, z0, z1 + c], [a1, a1 + c, z0, z1 + c], [a0, a1, z1, z1 + c]]) {
     box(fi, at((xa + xb) / 2, (ya + yb) / 2, 0), [(xb - xa) / 2, (yb - ya) / 2, 1.4], axes, CASING);
+  }
+}
+
+// The glass doors that stand open in the corridors: a sheet of glass each in the map, often two side by side. They get a frame
+// of aluminium, and a bar to pull on each side one can reach.
+const LEAF = { thick: [4, 6], wide: [40, 56], tall: [98, 114] }, ALUMINIUM = PALETTE.findIndex((c) => c[3] === 'aluminium');
+export function glassLeaves(ents) {
+  const fits = (v, [least, most]) => v > least && v < most;
+  return ents.filter(({ mins, maxs, rendermode, visible, pivot }) => {
+    const [x, y, tall] = mins.map((v, c) => maxs[c] - v);
+    return visible && !pivot && rendermode === 2 && fits(Math.min(x, y), LEAF.thick) && fits(Math.max(x, y), LEAF.wide) && fits(tall, LEAF.tall);
+  });
+}
+// box and blocked: as for addDetails. face(leaf): the one whose light it takes.
+export function frameLeaves(ents, face, box, blocked) {
+  const OUT = 0.2, leaves = glassLeaves(ents).map((ent) => {
+    const { mins, maxs } = ent, thin = maxs[0] - mins[0] < maxs[1] - mins[1] ? 0 : 1, long = 1 - thin, mid = mins.map((v, c) => (v + maxs[c]) / 2), half = (maxs[thin] - mins[thin]) / 2, w = (maxs[long] - mins[long]) / 2;
+    const place = (along, off, z) => { const p = [0, 0, mins[2] + z]; p[thin] = mid[thin] + off; p[long] = mid[long] + along; return p; };
+    return { ent, thin, long, mid, half, w, h: (maxs[2] - mins[2]) / 2, place, ends: [place(-w, 0, 0), place(w, 0, 0)] };
+  });
+  // both sides of a passage hang from it by the ends that are nearest to each other: the two that are the nearest of one another
+  const gap = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]), apart = (l, o) => Math.min(...l.ends.flatMap((a) => o.ends.map((b) => gap(a, b))));
+  for (const l of leaves) { l.others = leaves.filter((o) => gap(o.mid, l.mid) > 60); l.nearest = Math.min(...l.others.map((o) => apart(l, o))); }
+  for (const { ent, thin, long, mid, half, w, h, place, ends, others } of leaves) {
+    const facing = others.filter((o) => apart(o, { ends }) < o.nearest + 8), [low, high] = ends.map((a) => Math.min(...facing.flatMap((o) => o.ends.map((b) => gap(a, b)))));
+    const beside = (end) => [-1, 1].some((s) => blocked(place(end * (w + 0.1), s * (half + 4), 44), place(end * (w + 2), s * (half + 4), 44))); // the wall they open against
+    const opens = Math.abs(low - high) > 0.5 ? Math.sign(high - low) : beside(1) ? -1 : 1, fi = face(ent);
+    for (const s of [1, -1]) {
+      const n = thin ? [0, s, 0] : [s, 0, 0], across = [-n[1], n[0], 0], axes = [across, [0, 0, 1], n];
+      const bar = (a0, a1, z0, z1, d0, d1, color) => box(fi, [0, 1, 2].map((c) => (c === 2 ? ent.mins[2] + (z0 + z1) / 2 : mid[c] + across[c] * (a0 + a1) / 2 + n[c] * (d0 + d1) / 2)), [(a1 - a0) / 2, (z1 - z0) / 2, (d1 - d0) / 2], axes, color);
+      for (const [a0, a1, z0, z1] of [[-w, 4 - w, 0, 2 * h], [w - 4, w, 0, 2 * h], [4 - w, w - 4, 0, 9], [4 - w, w - 4, 2 * h - 4.5, 2 * h]]) bar(a0, a1, z0, z1, 0, half + OUT, ALUMINIUM);
+      const free = opens * across[long], a = free * (w - 2);
+      if (blocked(place(0, s * (half + 0.1), 44), place(0, s * (half + 5), 44))) continue; // against the next one, or a wall
+      for (const z of [33, 53]) bar(a - 0.45, a + 0.45, z - 0.45, z + 0.45, half + OUT, half + 2.6, STEEL);
+      bar(a - 0.7, a + 0.7, 31, 55, half + 2.2, half + 3.4, STEEL);
+    }
   }
 }

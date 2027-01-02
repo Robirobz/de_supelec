@@ -6,7 +6,15 @@ export const CONTENTS = { EMPTY: -1, SOLID: -2, SKY: -6, CLIP: -8 };
 const TYPES = { f32: Float32Array, i32: Int32Array, u8: Uint8Array };
 export const FACE_INTS = 6; // first vertex, vertex count, texture, light offset (-1: unlit), light width, light height
 export const FACE_FLOATS = 19; // normal, texture s and t axes (4 each, in texels), lightmap u and v axes (4 each, in luxels)
+export const FACE_LIGHT = { SKY: 1, NONE: 2 }; // map.faceLight, for each face: lit by the sky, not lit at all
 export const BRUSH_INTS = 4; // first plane, plane count, count of real sides (the others only bevel player boxes), contents
+
+// Whether a face of sky closes a window: it is there for the light and the matches, and whoever looks out must see the lawn.
+// The sky around and above a place is far larger, or a mere strip where it stands out of the ground.
+export function isPane(pts) {
+  const [x, y, z] = [0, 1, 2].map((c) => Math.max(...pts.map((p) => p[c])) - Math.min(...pts.map((p) => p[c])));
+  return z > 60 && z < 110 && Math.max(x, y) > 200 && Math.max(x, y) < 500;
+}
 
 export function parseMap(input) {
   // a plain view even for a Node Buffer, whose slice() would not copy
@@ -39,4 +47,13 @@ export function packMap({ entities, textures, models }, arrays) {
   out.set(head, 8);
   for (const [name, a] of Object.entries(arrays)) out.set(new Uint8Array(a.buffer, a.byteOffset, a.byteLength), base + desc[name].ofs);
   return out;
+}
+
+// Shape of the trees (env_tree entities): the client draws their leaves, the lightmap baker casts their shadow.
+// Radius of the crown, and heights of its bottom and top above the ground, for a tree of a given height.
+const SHAPES = { oak: [0.34, 0.24, 1], pine: [0.24, 0.08, 1], poplar: [0.1, 0.06, 1], willow: [0.24, 0.1, 1], bush: [0.42, 0.02, 1], thuja: [0.27, 0, 1] };
+
+export function crown(kind, height) {
+  const [r, z0, z1] = SHAPES[kind] || SHAPES.oak;
+  return { r: r * height, z0: z0 * height, z1: z1 * height };
 }

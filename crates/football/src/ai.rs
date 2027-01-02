@@ -12,7 +12,7 @@ impl Match {
         self.players[p].think -= DT;
         if self.players[p].think <= 0.0 {
             // not all in the same tick, and with the delay of someone who has to look
-            self.players[p].think = 0.12 + 0.08 * self.random();
+            self.players[p].think = (0.12 + 0.08 * self.random()) * self.skill(p).slow;
             if !live {
                 self.players[p].goal = HOME[p % 5] * side(team_of(p)) * 0.9;
                 self.players[p].fast = false;
@@ -27,7 +27,7 @@ impl Match {
         }
         let pl = &self.players[p];
         let way = pl.goal - pl.pos;
-        let dir = if way.len() < 0.12 { V2::ZERO } else { (way * 1.6).cap(1.0) };
+        let dir = if way.len() < 0.12 { V2::ZERO } else { (way * 1.6).cap(self.skill(p).pace) };
         Input { dir, buttons: if pl.fast { button::SPRINT } else { 0 } }
     }
 
@@ -91,6 +91,7 @@ impl Match {
         let pl = self.players[p];
         let goal = V2(GOAL_X * s, 0.0);
         let near = self.clearance_around(p);
+        let skill = self.skill(p);
 
         if is_keeper(p) {
             self.players[p].goal = pl.pos + V2(s * 0.5, 0.0);
@@ -102,7 +103,7 @@ impl Match {
             }
             return;
         }
-        if pl.held < 0.22 {
+        if pl.held < 0.22 * skill.slow {
             return;
         }
         // a teammate at a keyboard asks for it
@@ -117,12 +118,23 @@ impl Match {
         let angle = ((goal - pl.pos).unit().0 * s).max(0.0); // 1 in front of the goal, 0 beside it
         let open = [-0.9, 0.0, 0.9].iter().map(|&y| self.lane(p, V2(goal.0, y))).fold(0.0, f32::max);
         if d < 14.0 && angle > 0.45 && open > 0.45 {
-            let eager = (1.15 - d / 15.0) * angle * if near < 1.3 { 0.75 } else { 0.5 };
+            let eager = (1.15 - d / 15.0) * angle * if near < 1.3 { 0.75 } else { 0.5 } * skill.shoot;
             if self.random() < eager {
                 let power = 0.25 + 0.5 * self.random();
                 self.kick(p, Kick::Shoot, power, V2::ZERO);
                 return;
             }
+        }
+        // a move, when somebody is right there
+        if near < 1.6 && pl.rest <= 0.0 && self.random() < 0.09 {
+            let ahead = (goal - pl.pos).unit();
+            let stick = match (self.random() * 3.0) as u32 {
+                0 => V2::ZERO,
+                1 => ahead,
+                _ => ahead.left() * if pl.pos.1 * s > 0.0 { -1.0 } else { 1.0 },
+            };
+            self.trick(p, stick, false);
+            return;
         }
         if let Some((q, worth)) = self.best_pass(p) {
             let need = if near < 1.2 {
@@ -219,20 +231,27 @@ impl Match {
         // they have it: the closest one goes, unless someone at a keyboard is already on it
         let goal = V2(-GOAL_X * s, 0.0);
         let cost = |q: usize| {
-            self.players[q].pos.dist(ball.pos) + if self.players[q].pos.dist(goal) > ball.pos.dist(goal) + 0.5 { 1.5 } else { 0.0 }
+            // someone on the ground, or left behind, cannot go: the next one covers
+            self.players[q].pos.dist(ball.pos)
+                + if self.players[q].pos.dist(goal) > ball.pos.dist(goal) + 0.5 { 1.5 } else { 0.0 }
+                + if matches!(self.players[q].act, Act::Beaten | Act::Fall | Act::Slide) { 5.0 } else { 0.0 }
         };
         let mine = cost(p);
         let people = mates.clone().any(|q| q != p && self.human_of(q).is_some() && cost(q) < mine.min(3.0));
-        let first = mates.clone().filter(|&q| self.human_of(q).is_none()).all(|q| q == p || cost(q) > mine);
+        let before = mates.clone().filter(|&q| q != p && self.human_of(q).is_none() && cost(q) <= mine).count();
+        let skill = self.skill(p);
         let hands = self.players[owner].act == Act::Hold;
-        if first && !people && !hands {
+        if before < skill.press && !people && !hands {
             let carrier = self.players[owner];
             let block = (goal - ball.pos).unit();
             // stay goal side, then go in when close
             self.players[p].goal = ball.pos + carrier.vel * 0.3 + block * if mine > 2.0 { 0.9 } else { 0.1 };
             self.players[p].fast = mine > 1.5;
-            if pos.dist(ball.pos) < 1.35 && self.random() < 0.14 {
-                self.tackle(p, Input::default());
+            // a slide costs a second on the ground: only against a back that would stop a tackle
+            let back = self.shielded_from(owner, p);
+            let (reach, eager) = if back { (1.7, 0.09) } else { (1.35, 0.2) };
+            if pos.dist(ball.pos) < reach && self.random() < eager * skill.bite {
+                self.tackle(p, Input::default(), back);
             }
             return;
         }

@@ -5,13 +5,15 @@ use axum::http::{Request, StatusCode, header};
 use axum::middleware::from_fn_with_state;
 use serde_json::{Value, json};
 use server::account_routes::{identify, router};
-use server::accounts::{Accounts, Guest, No, fold};
+use server::accounts::{Accounts, Guest, No, clean_name, fold};
 use server::mail::Mailer;
 use server::results::{Feat, Graduate, Line};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{Connection, PgConnection, query, query_scalar};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 
 struct Desk {
@@ -72,6 +74,63 @@ fn nicknames_that_look_the_same_are_the_same() {
         assert_eq!(fold(same), "zoe", "{same:?}");
     }
     assert_ne!(fold("Zoe2"), "zoe");
+    // capitals of other alphabets, wide and mathematical letters, letters that show nothing
+    for same in [
+        "Bob Hill",
+        "\u{412}ob \u{41d}ill",
+        "\u{392}ob \u{397}ill",
+        "\u{ff22}ob Hill",
+        "\u{1d401}ob \u{1d5db}ill",
+        "Bob Hill\u{3164}",
+    ] {
+        assert_eq!(fold(same), fold("bob hill"), "{same:?}");
+    }
+    // accents above and below, circles, signs, Armenian, small capitals, Lisu, Cherokee, boxes
+    for same in [
+        "Zo\u{1eb9}",
+        "Zo\u{1ebf}",
+        "\u{24cf}oe",
+        "\u{2124}oe",
+        "Zo\u{212f}",
+        "Z\u{585}e",
+        "Zo\u{1d07}",
+        "\u{a4dc}\u{a4f3}\u{a4f0}",
+        "\u{13c3}oe",
+        "\u{1f149}oe",
+        "\u{1f189}oe",
+    ] {
+        assert_eq!(fold(same), "zoe", "{same:?}");
+    }
+    assert_eq!(clean_name("\u{202e}eoZ"), "eoZ", "nothing writes a nickname backwards");
+    // a dot or an accent of its own, after a letter that has none
+    for same in ["Zoe\u{307}", "Z\u{307}oe", "Zoe\u{301}", "Zo\u{323}e\u{308}"] {
+        assert_eq!(fold(same), "zoe", "{same:?}");
+    }
+    // small letters above, points of Hebrew and of Arabic: Unicode counts them as letters
+    for same in ["Zoe\u{364}", "Zo\u{345}e", "Zoe\u{5b4}", "Z\u{64e}oe"] {
+        assert_eq!(fold(same), "zoe", "{same:?}");
+    }
+    assert_eq!(fold("\u{130}lan"), fold("ilan"));
+    assert_eq!(fold("PauI"), fold("Paul"));
+    assert_eq!(fold("Pau1"), fold("paul"));
+}
+
+#[tokio::test]
+async fn the_nickname_shown_is_the_one_that_was_checked() {
+    let d = desk!();
+    d.sign("zoe@example.org", "Zoé").await;
+    let shown = |asked: &str| d.accounts.name_for(&Guest::Unknown, asked);
+    // rooms cut what is too long: nothing may be left of these but the nickname of somebody else
+    let spaces = format!("{}Zoé{}xxxx", " ".repeat(10), " ".repeat(7));
+    let nothing_to_see = format!("Zoé{}xxxx", "\u{e0020}".repeat(9));
+    for asked in [&spaces, &nothing_to_see] {
+        if let Ok(name) = shown(asked) {
+            assert!(name.encode_utf16().count() <= 20 && !name.starts_with(' '), "{name:?} would be cut again");
+            assert_ne!(fold(&name), "zoe");
+        }
+    }
+    assert_eq!(shown(&nothing_to_see), Err(No::Taken));
+    assert_eq!(shown("  <Max> ").unwrap(), "Max");
 }
 
 #[tokio::test]
@@ -203,6 +262,55 @@ async fn renaming_frees_the_old_nickname_and_deleting_erases_everything() {
     assert_eq!((d.count("accounts").await, d.count("sessions").await, d.count("codes").await), (1, 1, 1));
 }
 
+#[tokio::test]
+async fn what_is_cut_from_a_nickname_does_not_make_it_another_one() {
+    let desk = desk!();
+    desk.sign("paul@example.com", "Paul").await;
+    let other = desk.sign("autre@example.com", "Autre").await;
+    let asked = format!("Paul{}xyz", " ".repeat(17));
+    assert_eq!(clean_name(&asked), "Paul");
+    assert_eq!(desk.accounts.rename(Some(&other), &asked).await, Err(No::Taken));
+    let code = desk.code("tiers@example.com").await;
+    assert_eq!(desk.accounts.open_session("tiers@example.com", &code, &asked).await.unwrap_err(), No::Taken);
+}
+
+/// Whoever asked closes the page while the change waits for a row that is held: no clock decides, whatever the computer.
+#[tokio::test]
+async fn a_change_goes_to_its_end_when_whoever_asked_leaves_in_the_middle() {
+    let desk = desk!();
+    let token = desk.sign("hugo@example.com", "Hugo").await;
+    let mut hold = desk.db.begin().await.unwrap();
+    query("select from accounts for update").execute(&mut *hold).await.unwrap();
+    let asked = timeout(Duration::from_millis(100), desk.accounts.rename(Some(&token), "Marc")).await;
+    assert!(asked.is_err(), "it waits for the row");
+    hold.commit().await.unwrap();
+    let free = |name: &str| desk.accounts.name_for(&Guest::Unknown, name).is_ok();
+    for _ in 0..500 {
+        let held: String = query_scalar("select name from accounts").fetch_one(&desk.db).await.unwrap();
+        if held == "Marc" && !free("Marc") && free("Hugo") {
+            return;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!("five seconds later, a guest is not told what the database holds");
+}
+
+/// The account is erased from another device while its change waits for the row.
+#[tokio::test]
+async fn an_account_that_is_gone_reserves_nothing() {
+    let desk = desk!();
+    let token = desk.sign("hugo@example.com", "Hugo").await;
+    let mut hold = desk.db.begin().await.unwrap();
+    query("delete from accounts").execute(&mut *hold).await.unwrap();
+    let erase = async {
+        sleep(Duration::from_millis(100)).await;
+        hold.commit().await.unwrap();
+    };
+    let (asked, ()) = tokio::join!(desk.accounts.rename(Some(&token), "Marc"), erase);
+    assert_eq!(asked.unwrap_err(), No::SignedOut);
+    assert!(desk.accounts.name_for(&Guest::Unknown, "Marc").is_ok());
+}
+
 async fn call(app: &Router, method: &str, path: &str, cookie: &str, body: Value) -> (StatusCode, String, Value) {
     let request = Request::builder().method(method).uri(path).header(header::COOKIE, cookie);
     let request = request.header(header::CONTENT_TYPE, "application/json").header("x-forwarded-proto", "https");
@@ -244,6 +352,51 @@ async fn without_a_database_the_game_goes_on_without_accounts() {
     assert!(!accounts.is_open());
     assert_eq!(accounts.name_for(&Guest::Unknown, "Zoé").unwrap(), "Zoé");
     assert_eq!(accounts.send_code("zoe@example.org", "test").await, Err(No::Closed));
+}
+
+#[tokio::test]
+async fn nicknames_reserved_by_an_earlier_version_stay_reserved() {
+    let d = desk!();
+    // as it was compared before, on purpose; the second one waits for the place that the first one leaves
+    for (name, folded) in [("Paul", "paul"), ("Lili", "paui"), ("Pau1", "pau1")] {
+        query("insert into accounts (email, name, folded) values ($1, $2, $3)")
+            .bind(name.as_bytes())
+            .bind(name)
+            .bind(folded)
+            .execute(&d.db)
+            .await
+            .unwrap();
+    }
+    d.accounts.prepare().await.unwrap();
+    for asked in ["Paul", "PAUL", "Pau1", "PauI", "lili", "LiLi"] {
+        assert_eq!(d.accounts.name_for(&Guest::Unknown, asked), Err(No::Taken), "{asked}");
+    }
+    assert_eq!(d.count("accounts").await, 3, "nobody loses their account");
+    d.accounts.prepare().await.unwrap(); // once more changes nothing
+    assert_eq!(d.accounts.name_for(&Guest::Unknown, "Paul"), Err(No::Taken));
+}
+
+#[tokio::test]
+async fn a_nickname_that_two_accounts_share_stays_reserved_when_one_leaves_it() {
+    let taken = |d: &Desk, asked: &str| d.accounts.name_for(&Guest::Unknown, asked) == Err(No::Taken);
+    for (leaves, renamed) in [(0, true), (0, false), (1, true), (1, false)] {
+        let d = desk!();
+        let tokens = [d.sign("paul@example.org", "Un").await, d.sign("other@example.org", "Deux").await];
+        // as an earlier version, which told them apart, had kept them
+        for (now, name, folded) in [("Un", "Paul", "paul"), ("Deux", "Pau1", "pau1")] {
+            let change = query("update accounts set name = $2, folded = $3 where name = $1");
+            change.bind(now).bind(name).bind(folded).execute(&d.db).await.unwrap();
+        }
+        d.accounts.prepare().await.unwrap();
+        let token = Some(tokens[leaves].as_str());
+        if renamed {
+            d.accounts.rename(token, "Zoé").await.unwrap();
+            assert!(taken(&d, "zoe"));
+        } else {
+            d.accounts.delete(token).await.unwrap();
+        }
+        assert!(taken(&d, "Paul") && taken(&d, "pau1"), "{leaves} leaves, renamed: {renamed}");
+    }
 }
 
 #[tokio::test]

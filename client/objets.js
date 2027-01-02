@@ -2,12 +2,13 @@
 // The light is that of a neutral studio, not of the game. #kind in the address opens an object.
 import * as THREE from '/vendor/three.module.js';
 import { cafeSheet } from './objects/cafe-print.js';
+import { carSheets } from './objects/car.js';
 import { pcScreen } from './objects/old-pc.js';
 import { OrbitControls } from '/vendor/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from '/vendor/jsm/environments/RoomEnvironment.js';
 import { FAMILIES, CATALOG, drawObject } from './objects/index.js';
 import { PALETTE } from './render/details.js';
-import { FURNITURE, contactShadow, photoMaterial, showNextPhoto } from './render/materials.js';
+import { FURNITURE, chalk, contactShadow, photoMaterial, showNextPhoto } from './render/materials.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -41,10 +42,15 @@ function material(name) {
   else if (name === 'screen') m = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 0.75, 1.1) });
   else if (name === 'pcScreen') { const map = new THREE.CanvasTexture(pcScreen()); map.colorSpace = THREE.SRGBColorSpace; m = new THREE.MeshBasicMaterial({ map }); }
   else if (name === 'contact') m = contactShadow();
+  else if (name === 'chalk') m = chalk();
   else if (name === 'cafe') {
     const map = new THREE.CanvasTexture(cafeSheet());
     map.colorSpace = THREE.SRGBColorSpace;
     m = new THREE.MeshStandardMaterial({ map, roughness: 0.8 });
+  } else if (name === 'cars') {
+    const [map, matt] = carSheets().map((sheet) => new THREE.CanvasTexture(sheet));
+    map.colorSpace = THREE.SRGBColorSpace;
+    m = new THREE.MeshStandardMaterial({ map, roughnessMap: matt, metalnessMap: matt, metalness: 1 });
   } else if (name === 'coolerGlass') {
     m = new THREE.MeshStandardMaterial({ color: 0xc3e6ee, transparent: true, opacity: 0.15, roughness: 0.08, depthWrite: false });
   } else if (name === 'palette') {

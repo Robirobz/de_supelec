@@ -10,9 +10,19 @@ use serde_json::{Map, Value};
 
 const SWING_MS: f64 = 520.0;
 const REACH: f64 = 80.0;
+/// Of an open door, one reaches the leaves folded on the other side of the wall, through the doorway.
+const THROUGH: f64 = 110.0;
 // The people of the campus: how far ahead they reach for a door, when it shuts behind them.
 const AHEAD: f64 = 75.0;
+/// Whoever runs does it sooner: for them to find it open, that long before they are there.
+const SOONER: f64 = 0.6;
+/// How far from a door nobody is looked at.
+const FAR: f64 = 140.0;
+/// Half the width of a look: there is daylight between the two leaves of a door, right in its middle.
+const LOOK: V3 = [2.0, 2.0, 2.0];
 const HOLD_MS: f64 = 2500.0;
+/// How far a leaf goes on each side of the line through the hinges of its door.
+const LEAF: f64 = 3.0;
 
 /// Which way a door last went, and when. held: one of the people opened it, and somebody last needed it then.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,7 +37,21 @@ pub struct Door {
     pub leaves: Vec<usize>,
     pub min: V3,
     pub max: V3,
+    /// A door at an angle: the line through its hinges, as its normal and how far that is from the origin. Its box takes
+    /// all that is within arm's reach: nobody could shut it.
+    pub slant: Option<[f64; 3]>,
     pub last: Option<Swing>,
+}
+
+/// From one hinge of a door to the other, unless it stands along an axis.
+fn slant([ax, ay]: [f64; 2], [bx, by]: [f64; 2]) -> Option<[f64; 3]> {
+    let (x, y) = (bx - ax, by - ay);
+    if x.abs() < 1.0 || y.abs() < 1.0 {
+        return None;
+    }
+    let long = (x * x + y * y).sqrt();
+    let (nx, ny) = (-y / long, x / long);
+    Some([nx, ny, nx * ax + ny * ay])
 }
 
 impl Door {
@@ -37,14 +61,37 @@ impl Door {
     pub fn is_open(&self) -> bool {
         self.last.is_some_and(|s| s.open)
     }
+    /// What it takes when it is shut.
+    pub fn body(&self) -> Body {
+        let half = |k: usize| (self.max[k] - self.min[k]) / 2.0;
+        Body { o: std::array::from_fn(|k| self.min[k] + half(k)), ext: std::array::from_fn(half) }
+    }
     fn occupied(&self, bodies: &[Body]) -> bool {
-        bodies.iter().any(|b| b.touches(self.min, self.max))
+        bodies
+            .iter()
+            .any(|b| b.touches(self.min, self.max) && self.on_line([b.o[0], b.o[1]], [b.o[0], b.o[1]], [b.ext[0], b.ext[1]]))
+    }
+    /// Does one look through the doorway of this door, open, to see what is there?
+    fn seen_through(&self, eye: V3, there: V3) -> bool {
+        self.is_open()
+            && trace_aabb(eye, there, self.min, self.max).is_some()
+            && self.on_line([eye[0], eye[1]], [there[0], there[1]], [0.0, 0.0])
+    }
+    /// Does a box of half size ext that goes from one place to another touch the line of the door? Always, along an axis:
+    /// the box of the door says it all.
+    fn on_line(&self, from: [f64; 2], to: [f64; 2], ext: [f64; 2]) -> bool {
+        let Some([nx, ny, d]) = self.slant else { return true };
+        let (a, b) = (nx * from[0] + ny * from[1] - d, nx * to[0] + ny * to[1] - d);
+        let reach = nx.abs() * ext[0] + ny.abs() * ext[1] + LEAF;
+        a.min(b) < reach && a.max(b) > -reach
     }
 }
 
 /// Somebody of the campus on their way: where they are, and where their way takes them.
 pub trait Walker {
     fn feet(&self) -> Option<V3>;
+    /// Units a second.
+    fn pace(&self) -> f64;
     fn ahead(&mut self, distance: f64) -> [f64; 2];
 }
 
@@ -59,6 +106,9 @@ impl Doors {
             let Some(h) = &leaf.hinge else { continue };
             match all.iter_mut().find(|d| d.name == leaf.name) {
                 Some(door) => {
+                    if let Some(first) = &world.parts[door.leaves[0]].hinge {
+                        door.slant = slant(first.pivot, h.pivot);
+                    }
                     door.leaves.push(leaf.index);
                     for k in 0..3 {
                         door.min[k] = door.min[k].min(h.shut_mins[k]);
@@ -70,6 +120,7 @@ impl Doors {
                     leaves: vec![leaf.index],
                     min: h.shut_mins,
                     max: h.shut_maxs,
+                    slant: None,
                     last: None,
                 }),
             }
@@ -80,17 +131,21 @@ impl Doors {
     }
 
     /// The door in front of the eyes, within reach, wherever its leaves are.
-    fn facing(&self, world: &World, eye: V3, pitch: f64, yaw: f64) -> Option<usize> {
-        let end = along(eye, angle_vectors(pitch, yaw).forward, REACH);
+    pub fn facing(&self, world: &World, eye: V3, pitch: f64, yaw: f64) -> Option<usize> {
+        let end = along(eye, angle_vectors(pitch, yaw).forward, THROUGH);
         let mut best: Option<(usize, f64)> = None;
         for (i, door) in self.all.iter().enumerate() {
             for &leaf in &door.leaves {
                 let leaf = &world.parts[leaf];
-                if (0..3).any(|k| eye[k] < leaf.mins[k] - REACH || eye[k] > leaf.maxs[k] + REACH) {
+                if (0..3).any(|k| eye[k] < leaf.mins[k] - THROUGH || eye[k] > leaf.maxs[k] + THROUGH) {
                     continue;
                 }
-                let hit = world.trace_part(leaf, eye, end, None);
+                let hit = world.trace_part(leaf, eye, end, Some(LOOK));
                 if hit.startsolid || hit.fraction == 1.0 || best.is_some_and(|(_, f)| f <= hit.fraction) {
+                    continue;
+                }
+                let there = std::array::from_fn(|k| eye[k] + (end[k] - eye[k]) * hit.fraction);
+                if hit.fraction * THROUGH > REACH && !door.seen_through(eye, there) {
                     continue;
                 }
                 best = Some((i, hit.fraction));
@@ -112,28 +167,38 @@ impl Doors {
         true
     }
 
+    /// Whoever opened it has left: it shuts like one that somebody of the campus opened.
+    pub fn let_go(&mut self, i: usize, now: f64) -> bool {
+        let Some(s) = self.all[i].last.as_mut().filter(|s| s.open && s.held.is_none()) else { return false };
+        s.held = Some(now);
+        true
+    }
+
     /// People who walk open the doors in their way, and those shut again behind them.
     pub fn serve<W: Walker>(&mut self, people: &mut [W], now: f64, bodies: &[Body]) -> bool {
         let mut changed = false;
         for door in &mut self.all {
-            if door.swinging(now) || door.last.is_some_and(|s| s.open && s.held.is_none()) {
+            let shutting = door.last.filter(|s| !s.open && now - s.at < SWING_MS);
+            if door.swinging(now) && shutting.is_none() || door.last.is_some_and(|s| s.open && s.held.is_none()) {
                 continue;
             }
             let (min, max) = (door.min, door.max);
             let coming = people.iter_mut().any(|p| {
                 let Some([x, y, z]) = p.feet() else { return false };
-                let far = |v: f64, k: usize| v < min[k] - 120.0 || v > max[k] + 120.0;
+                let far = |v: f64, k: usize| v < min[k] - FAR || v > max[k] + FAR;
                 if z > max[2] || z + 72.0 < min[2] || far(x, 0) || far(y, 1) {
                     return false;
                 }
-                let ([tx, ty], z) = (p.ahead(AHEAD), (min[2] + max[2]) / 2.0);
+                let ([tx, ty], z) = (p.ahead(AHEAD.max(p.pace() * SOONER)), (min[2] + max[2]) / 2.0);
                 let (lo, hi) = ([min[0] - 16.0, min[1] - 16.0, min[2]], [max[0] + 16.0, max[1] + 16.0, max[2]]);
-                trace_aabb([x, y, z], [tx, ty, z], lo, hi).is_some()
+                trace_aabb([x, y, z], [tx, ty, z], lo, hi).is_some() && door.on_line([x, y], [tx, ty], [16.0, 16.0])
             });
             let held = door.last.filter(|s| s.open).and_then(|s| s.held);
             if coming {
                 if held.is_none() {
-                    door.last = Some(Swing { open: true, at: now, held: None });
+                    // from where it is, when it was shutting
+                    let at = shutting.map_or(now, |s| now - (SWING_MS - (now - s.at)));
+                    door.last = Some(Swing { open: true, at, held: None });
                     changed = true;
                 }
                 if let Some(s) = &mut door.last {

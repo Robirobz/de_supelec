@@ -1,17 +1,18 @@
 //! One game room: authoritative simulation of players, rounds, bomb and economy.
 use crate::benchpress::Lift;
-use crate::campus::Campus;
+use crate::campus::{Campus, PEOPLE_EVERY};
 use crate::grenades::{Grenades, Target, shield_hit};
 use crate::link::Link;
 use crate::quests::{EXAM_BURST, Sheet};
-use crate::random::{Random, shuffle, whole};
+use crate::random::{Random, key, shuffle, whole};
 use crate::results::Diary;
+use play_server::Held;
 use serde_json::{Value, json};
 use sim::cafeteria::{self, Cafeteria};
 use sim::campus;
 use sim::collision::{Map, PART, PlayerBox, World, player_box};
 use sim::constants::*;
-use sim::doors::Doors;
+use sim::doors::{Door, Doors, Swing};
 use sim::hitzones::ray_player;
 use sim::math::{V3, along, cos, dist, hypot, pow, r2, round, rv2, sin};
 use sim::player;
@@ -54,6 +55,11 @@ const UNSTUCK_AFTER_FIGHT: f64 = 5000.0;
 const UNSTUCK_AGAIN: f64 = 60000.0;
 /// Bytes waiting for a browser too slow to read them, above which snapshots are skipped.
 const TOO_SLOW: usize = 1 << 20;
+const MOST_EVENTS: usize = 500; // that wait for the next snapshot of one player
+const WORDS_AT_ONCE: f64 = 5.0; // then one a second
+const WORDS_WAITING: usize = 10; // for that second to pass, of each player: see WORDS in client/link.js
+const WORDS_KEPT: usize = 30; // for whoever comes back after a cut
+const TOLD_KEPT: usize = 100; // the same, of what one player alone was told
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Planted {
@@ -107,9 +113,35 @@ pub struct Past {
     yaw: f64,
 }
 
+/// Somebody whose connection broke. Their body stays, and so does their place among those of their address.
+struct Lost {
+    since: f64,
+    _place: Option<Held>,
+}
+
+/// What a player said, and who was there to hear it: a team changes, and its secrets stay with those who were in it.
+struct Words {
+    at: f64,
+    what: Value,
+    to: Vec<u32>,
+}
+
+/// What somebody who left had written and not said yet.
+struct LastWords {
+    id: u32,
+    name: String,
+    dead: bool,
+    words: (String, Team, bool),
+}
+
 pub struct Player {
     pub id: u32,
     pub link: Box<dyn Link>,
+    /// what their browser shows to come back, and nobody else ever sees
+    key: String,
+    /// how many times they came back: the connections of before have no say any more
+    pub visit: u32,
+    lost: Option<Lost>,
     pub name: String,
     pub team: Team,
     pub alive: bool,
@@ -131,9 +163,19 @@ pub struct Player {
     pub pitch: f64,
     pub yaw: f64,
     pub events: Vec<Value>,
+    /// what was sent to them alone lately, with its tick: a connection that breaks may have lost it
+    told: VecDeque<(u64, Value)>,
     last_world_version: u64,
+    /// ticks of their last snapshot, and of the last one with the people of the campus
+    last_snapshot: u64,
+    last_people: u64,
+    roster_due: bool,
     last_chat: Option<f64>,
     chat_tokens: f64,
+    /// what they wrote faster than one may speak, and is said as soon as they may: in which team, and whether only for it
+    to_say: VecDeque<(String, Team, bool)>,
+    /// number of the last message dealt with, among those that their page says again until it knows that it arrived
+    heard: u64,
     /// sheets of an exam they may still ask for, and when that was counted
     pub exam_tokens: (f64, f64),
     /// last time a key, the mouse or the screen was touched, as told by the client. None: a page too old to tell it
@@ -147,10 +189,16 @@ pub struct Player {
     pub look: Option<&'static str>,
     /// rounds played in this team against someone, see quests.rs
     pub rounds: u32,
+    /// their last grade and when it was given: it may not have reached them
+    pub grade: Option<(f64, String)>,
     /// the exam they are sitting
     pub sheet: Option<Sheet>,
     /// the bench press they are lying on
     pub lift: Option<Lift>,
+    /// how many they were given
+    pub sheets: u32,
+    /// until when they are eating a slice of pizza
+    pub full_until: f64,
     /// none for someone who is not signed in
     pub account: Option<i64>,
 }
@@ -158,10 +206,16 @@ pub struct Player {
 impl Player {
     /// Something for them only, in the next snapshot.
     pub fn tell(&mut self, event: Value) {
-        self.events.push(event);
+        if self.events.len() < MOST_EVENTS {
+            self.events.push(event);
+        }
     }
     fn add_money(&mut self, amount: i32) {
         self.money = (self.money + amount).clamp(0, rules::MAX_MONEY);
+    }
+    /// Not when the last snapshots are still on their way to a slow browser: the next one replaces them.
+    fn is_ready(&self) -> bool {
+        self.link.is_open() && !self.link.is_late() && self.link.waiting() < TOO_SLOW
     }
     fn undress(&mut self) {
         (self.armor, self.helmet, self.defuser) = (0, false, false);
@@ -236,6 +290,14 @@ pub struct Room {
     pub grenades: Grenades,
     pub world_version: u64,
     pub events: Vec<Value>,
+    /// those of the last snapshots, with their tick, for whoever skipped one
+    past_events: Vec<(u64, Value)>,
+    /// the last words of the players and when they were said, for whoever was cut off. How many were ever said: each has a number
+    words: VecDeque<Words>,
+    said: u64,
+    /// a word a second for all those who left: to come, write and leave again and again is no way to write faster
+    last_words: VecDeque<LastWords>,
+    last_word_at: f64,
     pub roster_dirty: bool,
     last_roster_sent: f64,
     pub empty_since: Option<Instant>,
@@ -266,6 +328,30 @@ fn clean(text: &str, unwanted: &[char]) -> String {
 /// A number as JavaScript's `v | 0` sees it.
 pub fn int32(v: f64) -> i32 {
     if v.is_finite() { (v.trunc() % 4_294_967_296.0) as i64 as i32 } else { 0 }
+}
+
+/// For how many ticks. Words can come late, and so can a slice that one eats for ten seconds, but not the noise of a shot. Who won
+/// is told to whoever comes back in time.
+fn still_worth_telling(event: &Value) -> u64 {
+    let seconds = match event["e"].as_str() {
+        Some("msg") if event["k"] == "matchwin" => rules::COME_BACK,
+        Some("pizza") => campus::EAT_MS / 1000.0,
+        Some("bomb" | "info" | "kill" | "msg" | "say") => 5.0,
+        _ => 0.5,
+    };
+    (seconds * TICK_RATE) as u64
+}
+
+/// Of what was told to one player alone, what still counts after a cut: not the pain of a shot.
+fn counts_after_a_cut(event: &Value) -> bool {
+    matches!(event["e"].as_str(), Some("quest" | "spawn" | "unstuck" | "info" | "ask" | "letgo"))
+}
+
+/// The same event, with its tick: the page knows by it those that it has had.
+fn dated(tick: u64, event: &Value) -> Value {
+    let mut event = event.clone();
+    event["tk"] = tick.into();
+    event
 }
 
 fn heading(yaw: f64) -> [f64; 2] {
@@ -300,6 +386,11 @@ impl Room {
             grenades: Grenades::default(),
             world_version: 1,
             events: vec![],
+            past_events: vec![],
+            words: VecDeque::new(),
+            said: 0,
+            last_words: VecDeque::new(),
+            last_word_at: 0.0,
             roster_dirty: true,
             last_roster_sent: f64::NEG_INFINITY,
             empty_since: Some(Instant::now()),
@@ -343,6 +434,9 @@ impl Room {
         let p = Player {
             id,
             link,
+            key: key(),
+            visit: 0,
+            lost: None,
             name: name.clone(),
             team: SPEC,
             alive: false,
@@ -363,10 +457,17 @@ impl Room {
             pitch: 0.0,
             yaw: 0.0,
             events: vec![],
+            told: VecDeque::new(),
             last_world_version: 0,
+            last_snapshot: self.tick,
+            last_people: 0,
+            roster_due: true,
             last_chat: None,
-            chat_tokens: 5.0,
+            chat_tokens: WORDS_AT_ONCE,
+            to_say: VecDeque::new(),
+            heard: 0,
             exam_tokens: (EXAM_BURST, self.time),
+            grade: None,
             last_input: None,
             away: false,
             warned: 0,
@@ -377,7 +478,9 @@ impl Room {
             rounds: 0,
             sheet: None,
             lift: None,
+            sheets: 0,
             account: None,
+            full_until: 0.0,
         };
         self.players.insert(id, p);
         self.roster_dirty = true;
@@ -394,12 +497,97 @@ impl Room {
         self.abort_defuse_of(id);
         let p = self.players.remove(&id)?;
         self.roster_dirty = true;
+        if !p.to_say.is_empty() && self.last_words.is_empty() {
+            self.last_word_at = self.time;
+        }
+        let room = WORDS_KEPT.saturating_sub(self.last_words.len());
+        let last = p.to_say.iter().take(room);
+        self.last_words.extend(last.map(|words| LastWords { id, name: p.name.clone(), dead: !p.alive, words: words.clone() }));
         self.tell_all(json!({ "e": "info", "k": why, "n": p.name }));
         if self.players.is_empty() {
             self.empty_since = Some(Instant::now());
+            self.last_words.clear();
         }
         self.check_teams_for_warmup();
         Some(p)
+    }
+
+    /// Is this connection the one they play with?
+    pub fn is_theirs(&self, id: u32, visit: u32) -> bool {
+        self.players.get(&id).is_some_and(|p| p.visit == visit)
+    }
+
+    /// The connection of somebody is over. goodbye: they meant to leave. Otherwise they may come back, as nothing says that they
+    /// know. place: of the connection, among those of their address.
+    pub fn part(&mut self, id: u32, visit: u32, goodbye: bool, place: Option<Held>) {
+        let since = self.time;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.visit == visit) else { return };
+        if goodbye {
+            self.remove_player(id, "leave");
+            return;
+        }
+        p.lost = Some(Lost { since, _place: place });
+        p.away = true;
+        self.roster_dirty = true;
+    }
+
+    /// Who has this key plays on, with this connection. None: nobody has it, or not any more. wish: the team they chose during the
+    /// cut, a message that they will send again once they are back.
+    pub fn come_back(&mut self, key: &str, wish: &Value, link: &mut Option<Box<dyn Link>>) -> Option<u32> {
+        let p = self.players.values_mut().find(|p| p.key == key)?;
+        let before = std::mem::replace(&mut p.link, link.take()?);
+        before.close(CLOSE_AGAIN, "again");
+        p.visit += 1;
+        (p.lost, p.away) = (None, false);
+        // whatever was on its way to them may never have arrived
+        (p.last_world_version, p.last_people, p.last_snapshot, p.roster_due) = (0, 0, 0, true);
+        let recent = |tick: u64| self.tick - tick < (rules::COME_BACK * TICK_RATE) as u64;
+        let told = p.told.drain(..).filter(|(tick, _)| recent(*tick)).map(|(tick, event)| dated(tick, &event));
+        p.events.splice(..0, told);
+        // the one who shows them around went on meanwhile, or gave up
+        if let Some(campus) = &mut self.campus
+            && let Some(tour) = campus.people.tours.get_mut(&p.id)
+        {
+            p.tell(json!({ "e": "guide", "s": tour.stage.name(), "n": campus.people.all[tour.person].id }));
+            tour.show_again();
+        }
+        let lately = |at: f64| self.time - at < rules::COME_BACK * 1000.0;
+        if let Some((_, grade)) = p.grade.as_ref().filter(|(at, _)| lately(*at)) {
+            p.link.send(grade.clone());
+        }
+        let leaves = wish["k"].as_u64().is_some_and(|k| k > p.heard) && wish["team"] != ["SPEC", "T", "CT"][p.team];
+        let theirs =
+            |w: &&Words| lately(w.at) && w.to.contains(&p.id) && may_hear(p.team, &w.what) && !(leaves && w.what["to"] == 1);
+        for words in self.words.iter().filter(theirs) {
+            let mut again = words.what.clone();
+            again["old"] = json!(1);
+            p.link.send(again.to_string()); // the page knows by their number those that it has shown
+        }
+        self.roster_dirty = true;
+        Some(p.id)
+    }
+
+    /// Whoever comes in anew does not meet the body they left behind when their connection broke.
+    pub fn forget(&mut self, key: &str) {
+        let absent = |p: &&Player| p.key == key && (p.lost.is_some() || !p.link.is_open() || p.link.is_late());
+        if let Some(id) = self.players.values().find(absent).map(|p| p.id) {
+            self.remove_player(id, "leave");
+        }
+    }
+
+    // Those who lost their connection press nothing: they fall if they were in the air, and stop.
+    fn wait_for_lost(&mut self) {
+        for id in self.ids() {
+            let Some(p) = self.players.get_mut(&id) else { continue };
+            let Some(lost) = &p.lost else { continue };
+            if self.time - lost.since > rules::COME_BACK * 1000.0 {
+                self.remove_player(id, "leave");
+            } else if p.alive && p.credit > 0 {
+                p.credit -= 1; // a command like any other
+                let still = Cmd { seq: p.last_seq, pitch: p.pitch, yaw: p.yaw, buttons: 0, slot: 0 };
+                self.run(id, &still, self.time);
+            }
+        }
     }
 
     // Commands arrive all the time, even with nobody at the keyboard: only what the client reports as input counts.
@@ -415,7 +603,7 @@ impl Room {
                 }
                 continue;
             }
-            let away = idle >= rules::AWAY_AFTER;
+            let away = idle >= rules::AWAY_AFTER || p.lost.is_some();
             if away != p.away {
                 p.away = away;
                 self.roster_dirty = true;
@@ -863,12 +1051,15 @@ impl Room {
             let &[seq, pitch, yaw, buttons, slot, rt, ..] = c.as_slice() else { continue };
             let Some(p) = self.players.get_mut(&id) else { return };
             let seq = int32(seq);
+            if seq <= p.last_seq {
+                continue;
+            }
+            p.last_seq = seq; // even if it is dropped: the page must know that it has arrived, with all that was said before it
             // more commands than real time allows: drop
-            if seq <= p.last_seq || p.credit < 1 {
+            if p.credit < 1 {
                 continue;
             }
             p.credit -= 1;
-            p.last_seq = seq;
             let slot = usize::try_from(int32(slot)).ok().filter(|s| *s <= 5).unwrap_or(0);
             let cmd = Cmd {
                 seq,
@@ -919,7 +1110,7 @@ impl Room {
         let hands_free = !p.sim.defusing && p.sim.plant_start == 0.0;
         if use_pressed && hands_free && (live || self.phase == Phase::Warmup) {
             let eye = p.sim.eye();
-            self.use_ahead(eye, cmd);
+            self.use_ahead(id, eye, cmd);
         }
         for event in events {
             self.happened(id, event, cmd, rt);
@@ -940,7 +1131,7 @@ impl Room {
     }
 
     // The coffee machines or the door in front of the eyes.
-    fn use_ahead(&mut self, eye: V3, cmd: &Cmd) {
+    fn use_ahead(&mut self, id: u32, eye: V3, cmd: &Cmd) {
         let done = match self.cafe.action(&self.world, eye, cmd.pitch, cmd.yaw, self.time) {
             Some(action) => {
                 let bodies = self.player_bodies();
@@ -948,7 +1139,12 @@ impl Room {
             }
             None => {
                 let bodies = self.bodies();
-                self.doors.activate(&mut self.world, eye, cmd.pitch, cmd.yaw, self.time, &bodies)
+                let moved = self.doors.activate(&mut self.world, eye, cmd.pitch, cmd.yaw, self.time, &bodies);
+                let now = |d: &Door| d.last == Some(Swing { open: true, at: self.time, held: None });
+                if let (true, Some(door), Some(campus)) = (moved, self.doors.all.iter().position(now), &mut self.campus) {
+                    campus.people.opened(id, door);
+                }
+                moved
             }
         };
         if done {
@@ -1314,6 +1510,9 @@ impl Room {
             }
         }
         self.check_idle();
+        self.wait_for_lost();
+        self.ids().into_iter().for_each(|id| self.speak(id));
+        self.say_last_words();
         let bodies = self.player_bodies();
         let reopened = self.cafe.step(&mut self.world, self.time, &bodies);
         let bodies = self.bodies();
@@ -1504,26 +1703,30 @@ impl Room {
             "ph": self.phase.name(), "pe": num(self.phase_end), "rn": self.round, "sc": [self.score[T], self.score[CT]],
             "be": num(self.buy_end), "b": self.bomb.json(), "wv": self.world_version,
         });
+        let events = std::mem::take(&mut self.events);
         let mut shared = json!({
             "t": "s", "tk": self.tick, "tm": num(self.time), "pl": bodies, "gr": self.grenades.snapshot(), "g": game,
-            "ev": std::mem::take(&mut self.events),
+            "ev": events,
         });
-        if self.campus.is_some() {
-            shared["lifts"] = self.lifts();
+        if let Some(lifts) = self.lifts() {
+            shared["play"] = json!({ "muscu": lifts });
         }
         let shared = shared.to_string();
         let shared = &shared[..shared.len() - 1];
 
-        let roster = (self.roster_dirty || self.time - self.last_roster_sent > 1000.0)
-            .then(|| (self.roster_message(true), self.roster_message(false)));
-        if roster.is_some() {
+        if self.roster_dirty || self.time - self.last_roster_sent > 1000.0 {
             self.roster_dirty = false;
             self.last_roster_sent = self.time;
+            self.players.values_mut().for_each(|p| p.roster_due = true);
         }
-        let around = self.campus.as_ref().filter(|_| self.people_due());
+        let roster_due = self.players.values().any(|p| p.roster_due && p.is_ready());
+        let roster = roster_due.then(|| (self.roster_message(true), self.roster_message(false)));
         let changed = |p: &Player| p.last_world_version != self.world_version;
-        let world = self.players.values().any(changed).then(|| self.world_state());
-        for p in self.players.values_mut().filter(|p| p.link.is_open()) {
+        let world = self.players.values().any(|p| changed(p) && p.is_ready()).then(|| self.world_state());
+        // somebody who is up again is not shown lying on the floor to who hears late of their death
+        let up: Vec<u32> = self.players.values().filter(|p| p.alive).map(|p| p.id).collect();
+        let outdated = |event: &Value| event["e"] == "kill" && up.iter().any(|id| event["v"] == *id);
+        for p in self.players.values_mut().filter(|p| p.is_ready()) {
             let mut own = json!({
                 "ack": p.last_seq, "hp": p.health, "ar": p.armor, "hm": i32::from(p.helmet), "mn": p.money,
                 "kit": i32::from(p.defuser), "al": i32::from(p.alive), "tm2": p.team,
@@ -1531,23 +1734,38 @@ impl Room {
             if p.alive {
                 own["me"] = p.sim.pack();
             }
-            if let Some(campus) = around {
+            if let Some(campus) = self.campus.as_ref().filter(|_| self.tick - p.last_people >= PEOPLE_EVERY) {
                 own["np"] = campus.people.around(p.sim.origin);
+                p.last_people = self.tick;
             }
-            if !p.events.is_empty() {
-                own["pev"] = std::mem::take(&mut p.events).into();
+            let skipped = self
+                .past_events
+                .iter()
+                .filter(|(tick, event)| *tick > p.last_snapshot && !outdated(event))
+                .map(|(tick, event)| dated(*tick, event));
+            let own_events = std::mem::take(&mut p.events);
+            for event in own_events.iter().filter(|event| counts_after_a_cut(event)) {
+                let at = event["tk"].as_u64().unwrap_or(self.tick); // told again already, and maybe lost again
+                p.told.push_back((at, event.clone()));
             }
-            if p.last_world_version != self.world_version {
-                own["ws"] = world.clone().unwrap_or_default();
+            p.told.drain(..p.told.len().saturating_sub(TOLD_KEPT));
+            let events: Vec<_> = skipped.chain(own_events).collect();
+            if !events.is_empty() {
+                own["pev"] = events.into();
+            }
+            if let Some(world) = world.as_ref().filter(|_| changed(p)) {
+                own["ws"] = world.clone();
                 p.last_world_version = self.world_version;
             }
-            if p.link.waiting() < TOO_SLOW {
-                p.link.send(format!("{shared},{}", &own.to_string()[1..]));
-            }
-            if let Some((full, ct)) = &roster {
+            p.last_snapshot = self.tick;
+            p.link.send(format!("{shared},{}", &own.to_string()[1..]));
+            if let Some((full, ct)) = roster.as_ref().filter(|_| p.roster_due) {
                 p.link.send(if p.team == CT { ct.clone() } else { full.clone() });
+                p.roster_due = false;
             }
         }
+        self.past_events.extend(events.into_iter().map(|event| (self.tick, event)));
+        self.past_events.retain(|(tick, event)| self.tick - tick < still_worth_telling(event));
     }
 
     /// What does not change often: broken windows, weapons on the ground, doors.
@@ -1565,6 +1783,19 @@ impl Room {
     pub fn on_message(&mut self, id: u32, msg: &Value) {
         let time = self.time;
         let Some(p) = self.players.get_mut(&id) else { return }; // removed, but the connection is not closed yet
+        // the page says it again when a cut leaves it in doubt (client/link.js): once is enough
+        if let Some(number) = msg["k"].as_u64() {
+            let known = number <= p.heard;
+            p.heard = p.heard.max(number);
+            let mut answer = json!({ "t": "heard", "k": number });
+            if !known && msg["t"] == "chat" && p.to_say.len() >= WORDS_WAITING {
+                answer["no"] = json!(1); // it will not be said
+            }
+            p.link.send(answer.to_string());
+            if known {
+                return;
+            }
+        }
         let text = |key: &str| msg[key].as_str();
         match text("t").unwrap_or("") {
             "c" => self.commands(id, &msg["c"]),
@@ -1578,9 +1809,13 @@ impl Room {
             "chat" => self.chat(id, text("m").unwrap_or(""), truthy(&msg["team"])),
             "unstuck" => self.unstuck(id),
             "exam" => self.start_exam(id, text("s")),
-            "lift" => self.on_lift(id, msg),
+            "play" if msg["g"] == "muscu" => self.on_lift(id, msg),
             "answers" => self.grade_exam(id, &msg["a"]),
+            "guide" => self.guide(id, truthy(&msg["no"])),
             "talk" => self.talk(id, msg["n"].as_f64().map_or(0, int32)),
+            "reply" => self.reply(id, &msg["n"], &msg["a"]),
+            "deeds" => self.hear_of(id, &msg["d"]),
+            "pizza" => self.take_slice(id),
             "ping" => {
                 if let Some(rtt) = msg["rtt"].as_f64() {
                     p.ping = rtt.clamp(0.0, 9999.0);
@@ -1597,38 +1832,98 @@ impl Room {
 
     fn chat(&mut self, id: u32, text: &str, team_only: bool) {
         let Some(p) = self.players.get_mut(&id) else { return };
+        let text = clean(text, &[]);
+        if !text.is_empty() && p.to_say.len() < WORDS_WAITING {
+            p.to_say.push_back((cut(&text, 120).to_owned(), p.team, team_only));
+            self.speak(id);
+        }
+    }
+
+    // Says what they wrote, five words at once and then one a second.
+    fn speak(&mut self, id: u32) {
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.to_say.is_empty()) else { return };
         let since = p.last_chat.map_or(0.0, |t| self.time - t);
         p.last_chat = Some(self.time);
-        p.chat_tokens = (p.chat_tokens + since / 1000.0).min(5.0);
+        p.chat_tokens = (p.chat_tokens + since / 1000.0).min(WORDS_AT_ONCE);
         if p.chat_tokens < 1.0 {
             return;
         }
+        let Some((text, team, team_only)) = p.to_say.pop_front() else { return };
         p.chat_tokens -= 1.0;
-        let text = clean(text, &[]);
-        if text.is_empty() {
+        let (name, dead) = (p.name.clone(), !p.alive);
+        self.say(id, &name, dead, &text, team, team_only);
+    }
+
+    fn say_last_words(&mut self) {
+        if self.time - self.last_word_at < 1000.0 {
             return;
         }
-        let team = p.team;
-        let out = json!({
-            "t": "chat", "id": id, "n": p.name, "tm": team, "m": cut(&text, 120), "to": i32::from(team_only), "d": i32::from(!p.alive),
-        })
-        .to_string();
-        for q in self.players.values().filter(|q| !team_only || q.team == team) {
-            q.link.send(out.clone());
+        if let Some(LastWords { id, name, dead, words: (text, team, team_only) }) = self.last_words.pop_front() {
+            self.last_word_at = self.time;
+            self.say(id, &name, dead, &text, team, team_only);
         }
+    }
+
+    fn say(&mut self, id: u32, name: &str, dead: bool, text: &str, team: Team, team_only: bool) {
+        self.said += 1;
+        let what = json!({
+            "t": "chat", "c": self.said, "id": id, "n": name, "tm": team, "m": text, "to": i32::from(team_only), "d": i32::from(dead),
+        });
+        let out = what.to_string();
+        let mut to = vec![];
+        for q in self.players.values().filter(|q| may_hear(q.team, &what)) {
+            q.link.send(out.clone());
+            to.push(q.id);
+        }
+        self.words.push_back(Words { at: self.time, what, to });
+        if self.words.len() > WORDS_KEPT {
+            self.words.pop_front();
+        }
+    }
+
+    /// Feet there, at rest. For the tests.
+    pub fn set_down(&mut self, id: u32, feet: V3) {
+        if let Some(p) = self.players.get_mut(&id) {
+            p.sim.origin = [feet[0], feet[1], feet[2] + 36.0];
+            p.sim.velocity = [0.0; 3];
+            p.trail.clear();
+        }
+    }
+
+    /// How things stand, for the tests.
+    pub fn state(&self, id: u32) -> Value {
+        let around = |v: V3| json!(v.map(|v| num(r2(v))));
+        let people = self.campus.iter().flat_map(|c| &c.people.all);
+        let people: Value = people.map(|p| json!({ "name": p.name, "at": around([p.x, p.y, p.z]), "act": p.act })).collect();
+        let me = self.players.get(&id).map(|p| {
+            json!({
+                "alive": p.alive, "team": p.team, "at": around(p.sim.origin), "velocity": around(p.sim.velocity),
+                "health": p.health, "money": p.money,
+            })
+        });
+        json!({
+            "tick": self.tick, "time": num(self.time), "map": self.map_id, "phase": self.phase.name(), "round": self.round,
+            "score": [self.score[CT], self.score[T]], "players": self.players.len(), "me": me, "people": people,
+        })
     }
 
     pub fn welcome(&self, id: u32) -> Value {
         let Some(p) = self.players.get(&id) else { return Value::Null };
         let mut out = json!({
             "t": "welcome", "id": id, "code": self.code, "seed": p.seed, "tm": num(self.time), "tk": self.tick,
-            "name": p.name, "map": self.map_id, "stroll": i32::from(self.campus.is_some()),
+            "name": p.name, "map": self.map_id, "stroll": i32::from(self.campus.is_some()), "key": p.key, "back": i32::from(p.visit > 0),
+            "heard": p.heard, "c": self.said,
         });
         if let Some(campus) = &self.campus {
             out["people"] = campus.people.roster();
         }
         out
     }
+}
+
+/// Some words are for a team only.
+fn may_hear(team: Team, words: &Value) -> bool {
+    words["to"] == 0 || words["tm"] == team
 }
 
 /// Is it true for JavaScript?

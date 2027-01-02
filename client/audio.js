@@ -5,8 +5,8 @@
 
 import { WEAPONS } from '../shared/constants.js';
 
-const SAMPLES = ['ak47', 'm4a1', 'awp', 'mp5', 'glock', 'usp', 'deagle', 'reload_rifle', 'reload_pistol', 'dry', 'deploy',
-  'glass', 'explosion', 'knifehit', 'step1', 'step2', 'step3', 'step4', 'step5', 'step6'];
+export const STEP = 15600 / 44100; // seconds: the six steps are in one file, one after the other, each followed by silence up to there
+const MATCH = ['ak47', 'm4a1', 'awp', 'mp5', 'glock', 'usp', 'deagle', 'reload_rifle', 'reload_pistol', 'dry', 'deploy', 'glass', 'explosion', 'knifehit'];
 
 export class Audio {
   constructor() {
@@ -14,6 +14,7 @@ export class Audio {
     this.volume = 0.7;
     this.enabled = true;
     this.buffers = new Map();
+    this.asked = new Set();
     this.listenerPos = [0, 0, 0];
     this.lastStep = 0;
   }
@@ -43,9 +44,11 @@ export class Audio {
     if (this.ensureContext() && this.ctx.state === 'suspended') this.ctx.resume();
   }
 
-  async loadSamples(base = '/client/assets/sfx/') {
+  // Once each: the steps for a walk on the campus, everything for a match.
+  async loadSamples({ match = false } = {}, base = '/client/assets/sfx/') {
     if (!this.ensureContext()) return;
-    await Promise.all(SAMPLES.map(async (n) => {
+    await Promise.all((match ? ['steps', ...MATCH] : ['steps']).filter((n) => !this.asked.has(n)).map(async (n) => {
+      this.asked.add(n);
       try {
         const res = await fetch(base + n + '.wav');
         if (!res.ok) return;
@@ -56,8 +59,8 @@ export class Audio {
   }
 
   // Play a recorded sample; far sources are muffled (air absorbs highs). Returns false if not loaded.
-  // lowpass: extra low-pass cutoff in Hz (silenced shots).
-  sample(name, pos, { gain = 1, rate = 1, jitter = 0.03, lowpass = 0 } = {}) {
+  // lowpass: extra low-pass cutoff in Hz (silenced shots). part: which of the steps of its file.
+  sample(name, pos, { gain = 1, rate = 1, jitter = 0.03, lowpass = 0, part = null } = {}) {
     const buf = this.buffers.get(name);
     if (!buf || !this.ready()) return false;
     const c = this.ctx;
@@ -78,7 +81,7 @@ export class Audio {
       node = f;
     }
     node.connect(this.out(pos, gain));
-    src.start();
+    if (part === null) src.start(); else src.start(0, part * STEP, STEP);
     return true;
   }
 
@@ -175,6 +178,14 @@ export class Audio {
     }
   }
 
+  // Teeth through a crust, then some chewing. pos: none for the player's own.
+  bite(pos) {
+    if (!this.ready() || (pos && Math.hypot(...pos.map((v, i) => v - this.listenerPos[i])) > 400)) return;
+    const d = this.out(pos, pos ? 0.5 : 0.3);
+    for (let i = 0; i < 6; i++) this.noiseBurst(d, { t0: i * 0.022 + Math.random() * 0.012, type: 'bandpass', freq: 1500 + Math.random() * 1900, q: 1.4, dur: 0.035, gain: 0.5 });
+    for (let i = 0; i < 3; i++) this.noiseBurst(d, { t0: 0.34 + i * 0.27, dur: 0.12, attack: 0.03, freq: 620, freqEnd: 280, gain: 0.3 });
+  }
+
   // The latch, the hinges, then the leaf against its stop or back in its frame.
   door(open, pos) {
     if (!this.ready() || Math.hypot(...pos.map((v, i) => v - this.listenerPos[i])) > 900) return;
@@ -247,7 +258,7 @@ export class Audio {
   step(pos, gain = 0.5) {
     if (!this.ready()) return;
     this.lastStep = (this.lastStep + 1 + Math.floor(Math.random() * 2)) % 6;
-    if (this.sample('step' + (this.lastStep + 1), pos, { gain: gain * 1.4, jitter: 0.06 })) return;
+    if (this.sample('steps', pos, { part: this.lastStep, gain: gain * 1.4, jitter: 0.06 })) return;
     const d = this.out(pos, gain);
     this.noiseBurst(d, { dur: 0.07, freq: 700 + Math.random() * 300, gain: 0.7 });
     this.tone(d, { dur: 0.05, freq: 70 + Math.random() * 20, gain: 0.3 });
@@ -255,7 +266,7 @@ export class Audio {
 
   land(pos) {
     if (!this.ready()) return;
-    if (this.sample('step' + (1 + Math.floor(Math.random() * 6)), pos, { gain: 1.1, rate: 0.8 })) return;
+    if (this.sample('steps', pos, { part: Math.floor(Math.random() * 6), gain: 1.1, rate: 0.8 })) return;
     const d = this.out(pos, 0.8);
     this.noiseBurst(d, { dur: 0.12, freq: 500, gain: 0.8 });
     this.tone(d, { dur: 0.1, freq: 60, gain: 0.5 });
@@ -409,16 +420,6 @@ export class Audio {
     this.tone(d, { dur: 0.04, freq: 1200, gain: 0.3 });
   }
 
-  // The bench press. pos: null for one's own
-  lift(kind, pos) {
-    if (!this.ready()) return;
-    const d = this.out(pos, 0.6);
-    if (kind === 'chest') {
-      this.tone(d, { dur: 0.16, freq: 95, freqEnd: 48, gain: 0.8 });
-      this.noiseBurst(d, { dur: 0.22, freq: 700, freqEnd: 260, gain: 0.5, attack: 0.02 });
-    } else for (const [i, f] of (kind === 'over' ? [410, 933, 1620, 2210] : [1240, 1873]).entries()) this.tone(d, { t0: i * 0.012, dur: kind === 'over' ? 0.6 : 0.16, freq: f, freqEnd: f * 0.985, gain: 0.16, type: 'triangle' });
-  }
-
   // Someone starts a game.
   notice() {
     if (!this.ready()) return;
@@ -449,7 +450,12 @@ export class Audio {
     else if (kind === 'whistle') {
       const all = this.out(null, 0.3);
       for (let i = 0; i < v; i++) for (const f of [2350, 2420]) this.tone(all, { t0: i * 0.32, dur: i === v - 1 ? 0.5 : 0.2, freq: f, gain: 0.3, type: 'square' });
-    } else if (kind === 'crowd') { // people at the railings
+    } else if (kind === 'trick') this.noiseBurst(d, { dur: 0.2, type: 'bandpass', freq: 700, freqEnd: 2600, q: 1.4, gain: 0.55 }); // the sole on the ball
+    else if (kind === 'super') {
+      this.tone(d, { dur: 0.5, freq: 150, freqEnd: 36, gain: 1, type: 'sine' });
+      this.noiseBurst(d, { dur: 0.7, type: 'bandpass', freq: 2400, freqEnd: 320, q: 0.8, gain: 0.9 });
+    } else if (kind === 'ooh') this.noiseBurst(this.out(null, 0.35), { dur: 0.8, type: 'bandpass', freq: 520, freqEnd: 760, q: 2.2, gain: 0.8 });
+    else if (kind === 'crowd') { // people at the railings
       const all = this.out(null, 0.5);
       this.noiseBurst(all, { dur: 2.6, type: 'bandpass', freq: 900, freqEnd: 600, q: 0.7, gain: 0.9 });
       this.noiseBurst(all, { dur: 1.7, type: 'bandpass', freq: 1700, freqEnd: 1100, q: 1.2, gain: 0.4 });

@@ -8,9 +8,14 @@ import { GLTFLoader } from '/vendor/jsm/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from '/vendor/jsm/geometries/RoundedBoxGeometry.js';
 import * as SkeletonUtils from '/vendor/jsm/utils/SkeletonUtils.js';
 import { EQUIPMENT_FLAGS as F, WEAPONS } from '/shared/constants.js';
-import { studioHeld } from './studio.js';
-import { gunMesh } from './character.js';
-import { pictureSentOnce } from './memory.js';
+import { paper, pictureSentOnce } from './memory.js';
+import { packed, fill, arrived, cutOrWrong } from './packed.js';
+import { evening, dressBody, castShadow, otherColours } from './evening.js';
+import { outfit, build, PLACES, COOK } from './looks.js';
+import { maxSize } from './materials.js';
+import { unfold, unfoldClips } from './folded.js';
+import { Slice, biteOf, meal } from './pizza.js';
+import { SEATED, ONCE } from '../seated.js';
 
 const CAST = {
   1: ['etudiant1', 'prof1', 'etudiante', 'prof2', 'etudiant2', 'prof3'],
@@ -35,94 +40,220 @@ function holdOf(id) {
   return HOLD[kind] || HOLD[id] || HOLD.pistol;
 }
 
+// What they hold: weapons.js, once a match has loaded it. Nobody holds a weapon on the campus.
+let weapons = null;
+export function armBodies(w) { weapons = w; }
+
 const LOOPS = { idle: 1, walk: 140, run: 307, crouch: 1, crouchwalk: 95, jump: 1, brisk: 200, sprint: 584 }; // speed of the clip, cm/s
 
-// Those one only meets on the campus. Phones make do with the first ones, and the players' bodies.
-const PEOPLE = ['cesal', 'cuisine', 'eleve2', 'eleve6', 'prof4', 'eleve1', 'eleve4', 'eleve3', 'eleve5', 'eleve7', 'prof5'];
-const ON_PHONES = 5;
-const V = '?v=3'; // to change with the files: browsers keep them for an hour
+const V = '?v=7'; // to change with the files: browsers keep them for an hour
 
 // Strides one goes through when speeding up on the campus: clip, its speed (cm/s), and when its left foot is in front (0 to 1)
 const STRIDES = [['walk', 140, 0.2], ['brisk', 200, 0.22], ['run', 307, 0.25], ['sprint', 584, 0.72]];
 
-const cast = { bodies: new Map(), clips: new Map() }, asked = new Map();
+// The bodies with fewer triangles, for those seen from further away (tools/characters/lighter.mjs): other lists of triangles over
+// the same vertices, in the same file.
+export async function levelsOf({ parser }, geometry) {
+  const { lighter } = parser.json.extras ?? {};
+  if (!lighter) return [geometry];
+  const lists = new Uint16Array(await parser.getDependency('bufferView', lighter.view));
+  return [geometry, ...lighter.levels.map(([start, count]) => {
+    const g = new THREE.BufferGeometry();
+    g.attributes = geometry.attributes;
+    return g.setIndex(new THREE.BufferAttribute(lists.slice(start, start + count), 1));
+  })];
+}
 
-export function playersReady(team = 2) { return cast.clips.has('walk') && CAST[team === 2 ? 2 : 1].every((n) => cast.bodies.has(n)) && CAST[1].every((n) => cast.bodies.has(n)); }
+const cast = { levels: new Map(), bodies: new Map(), clothes: new Map(), clips: new Map(), regions: null, heavy: false }, asked = new Map();
+let later = null; // how the bodies of the campus are loaded, once there is all that dresses them: see askBody
+const TALL = 1024; // pixels: the height of the pictures of the clothes. They are scaled down like the photos of the map
 
-// Each file is only loaded once. teams: whose bodies are needed; looks: names of others; people: those of the campus as well
-export async function loadPlayers({ normals = true, teams = [1, 2], looks = [], people = false, phone = false } = {}) {
-  const gltf = new GLTFLoader(), images = new THREE.TextureLoader();
+export function hasBody(name) { return cast.bodies.has(name); }
+
+// The same, clothes included. At full size, those of all the bodies take 270 MB: they are only decoded and sent to the
+// graphics card once somebody is about to be seen in them. Until then nothing shows of the body.
+export function dressed(name) {
+  if (!hasBody(name)) { askBody(name); return false; }
+  wear(name);
+  return cast.clothes.get(name).sent;
+}
+
+// One picture at a time, decoded aside: three.js would do it at the first sight of somebody, and stop everything for a third
+// of a second on a phone.
+let line = Promise.resolve();
+function wear(name) {
+  const c = cast.clothes.get(name);
+  return c.sending ??= line = line.then(async () => {
+    const how = { premultiplyAlpha: 'none', colorSpaceConversion: 'none', ...(maxSize < TALL && { resizeHeight: maxSize, resizeQuality: 'high' }) };
+    for (const [texture, file] of c.pictures) {
+      fill(texture, file.mipmaps ? file : await createImageBitmap(file, how));
+      pictureSentOnce(texture, c.renderer);
+    }
+    c.pictures = null;
+    c.sent = true;
+  }).catch((e) => { console.warn('clothes unavailable', name, e); cast.bodies.delete(name); asked.delete(name); });
+}
+
+// The bodies of the campus come a few at a time, when somebody who has one is near: thirty of them would be long to wait for. On a
+// phone, those of people who are not about to be drawn wait their turn, one after each pause. A phone that has to keep the pictures of the
+// clothes uncompressed makes do with a few.
+const FEW = 10, PAUSE = 2000, AT_ONCE = 3;
+const STAND_INS = ['prof1', 'etudiant1']; // for those whose own body does not come, when nobody like them is there
+const AGAIN = 10000, failed = new Map(); // ms before one that did not come is asked for again, and when that is: meanwhile the others come
+let coming = 0, came = 0;
+// False when this one will not come.
+function askBody(name, soon = true) {
+  if (!name || !later || (cast.heavy && cast.bodies.size >= FEW && !STAND_INS.includes(name))) return false;
+  const now = soon || maxSize >= TALL || performance.now() - came >= PAUSE;
+  if (coming < (soon ? AT_ONCE : 1) && !asked.has(name) && !(performance.now() < failed.get(name)) && now) {
+    coming++;
+    later(name).catch((e) => { cutOrWrong(e)('body unavailable', name, e); failed.set(name, performance.now() + AGAIN); }).finally(() => { coming--; came = performance.now(); });
+  }
+  return true;
+}
+
+// In a match everybody at once: nobody may be missing for a moment.
+export function playersReady(team = 2) { return cast.clips.has('walk') && CAST[team === 2 ? 2 : 1].every(dressed) && CAST[1].every(dressed); }
+
+// Is there a body for a player of the campus who has this look? Theirs, or that of another once one has waited for it long
+// enough (ms).
+const since = new Map();
+export function visitorReady(look, patience = 8000) {
+  if (!look || !cast.clips.has('walk')) return false;
+  if (hasBody(look)) return true;
+  if (!since.has(look)) since.set(look, performance.now());
+  askBody(look);
+  if (!later || performance.now() - since.get(look) < patience) return false;
+  const other = bodyOf(look);
+  return hasBody(other) || (askBody(other), false);
+}
+
+// Each file is only loaded once. teams: whose bodies are needed; looks: names of others; people: those of the campus as well, who
+// come one after the other as one meets them.
+export async function loadPlayers(renderer, { normals = true, teams = [1, 2], looks = [], people = false } = {}) {
+  const gltf = new GLTFLoader();
   const dir = '/client/assets/models/players/';
-  const texture = async (file, srgb) => {
-    const t = await images.loadAsync(dir + file + V);
+  const picture = async (file, srgb) => {
+    const small = await packed(dir + file + V, maxSize), res = small ?? await arrived(fetch(dir + file + V));
+    if (!small && !res.ok) throw new Error(`${res.status} ${file}`);
+    const t = new THREE.Texture();
     t.flipY = false;
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
-    return pictureSentOnce(t);
+    return [t, small ?? await arrived(res.blob())];
   };
   const once = (name, work) => { if (!asked.has(name)) asked.set(name, work().catch((e) => { asked.delete(name); throw e; })); return asked.get(name); };
-  const clips = (file) => once(file, async () => { for (const c of (await gltf.loadAsync(dir + file + V)).animations) cast.clips.set(c.name, c); });
-  const load = (name) => once(name, async () => {
-    const [body, map, normalMap] = await Promise.all([gltf.loadAsync(dir + name + '.glb' + V), texture(name + '.webp', true), normals ? texture(name + '_n.webp', false) : null]);
-    const material = new THREE.MeshStandardMaterial({ map, normalMap, alphaTest: 0.5, roughness: 0.78, metalness: 0, envMapIntensity: 0.7 });
-    body.scene.traverse((o) => { if (o.isMesh) { o.material = material; o.frustumCulled = false; } });
-    cast.bodies.set(name, body.scene);
+  const binary = async (file) => {
+    const res = await arrived(fetch(dir + file + V));
+    if (!res.ok) throw new Error(`${res.status} ${file}`);
+    return arrived(res.arrayBuffer());
+  };
+  const clips = (file) => once(file, async () => {
+    for (const { name, duration, tracks } of unfoldClips(await binary(file))) cast.clips.set(name, new THREE.AnimationClip(name, duration, tracks.map((t) => new (t.place ? THREE.VectorKeyframeTrack : THREE.QuaternionKeyframeTrack)(t.name, t.times, t.values))));
   });
-  await Promise.all([clips('moves.glb'), ...[...teams.flatMap((t) => CAST[t]), ...looks].map(load)]);
-  if (people) await Promise.all([clips('gestures.glb'), ...PEOPLE.slice(0, phone ? ON_PHONES : undefined).map(load)]);
+  // Nobody can be drawn without these files: what the network loses once is asked for again, later and later.
+  const surely = async (work, times = Infinity) => {
+    for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
+      try { return await work(); } catch (e) {
+        if (--times <= 0) throw e;
+        cutOrWrong(e)('asked for again', e);
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  };
+  const body = (name) => once(name, async () => {
+    const [{ scene, parser }, ...pictures] = await Promise.all([binary(name + '.glb').then((file) => gltf.parseAsync(unfold(file), dir)), picture(name + '.webp', true), ...(normals ? [picture(name + '_n.webp', false)] : [])]);
+    cast.heavy ||= maxSize < TALL && !pictures[0][1].mipmaps;
+    // without its picture everything is transparent: alphaTest leaves nothing
+    const material = new THREE.MeshStandardMaterial({ map: pictures[0][0], normalMap: pictures[1]?.[0] ?? null, alphaTest: 0.5, roughness: 0.78, metalness: 0, envMapIntensity: 0.7 });
+    scene.traverse((o) => { if (o.isMesh) { o.material = material; o.frustumCulled = false; } });
+    cast.levels.set(name, await levelsOf({ parser }, scene.getObjectByProperty('isSkinnedMesh', true).geometry));
+    cast.clothes.set(name, { renderer, pictures, sending: null, sent: false });
+    cast.bodies.set(name, scene);
+  });
+  // The clothes too, before anybody is seen, when they are scaled down (all of them fit then), or now: the player on the
+  // campus, everybody in a game of Counter-Strike.
+  const load = (now) => async (name) => { await body(name); if (now || maxSize < TALL) await wear(name); };
+  const wanted = [people ? surely(() => clips('moves.glb')) : clips('moves.glb'), ...looks.map(load(people)), ...teams.flatMap((t) => CAST[t]).map(load(!people))];
+  if (!people) { await Promise.all(wanted); return; }
+  const [moves, ...bodies] = wanted, known = Promise.all([moves, ...bodies.map((b) => b.catch((e) => console.warn('body unavailable', e)))]);
+  // where the clothes and the hair are in the pictures. Without it, everybody has those of the picture
+  const regions = surely(() => once('regions', async () => {
+    const [res, [sheet, file]] = await Promise.all([arrived(fetch(dir + 'regions.json' + V)), picture('regions.webp', false)]);
+    if (!res.ok) throw new Error(`${res.status} regions.json`);
+    const where = await res.json(), size = where.rows * 256;
+    await known; // the player first
+    const sent = line.then(async () => fill(sheet, file.mipmaps ? file : await createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'none', ...(maxSize < TALL && { resizeHeight: size * maxSize / TALL, resizeQuality: 'high' }) })));
+    line = sent.catch(() => {});
+    await sent;
+    sheet.minFilter = THREE.LinearFilter; // no smaller copies: they would mix two characters
+    sheet.generateMipmaps = false;
+    pictureSentOnce(sheet, renderer);
+    cast.regions = { sheet, ...where };
+  }), 3).catch((e) => console.warn('everybody wears the same', e));
+  await Promise.all([known, surely(() => clips('gestures.glb')), regions]);
+  later = load(false);
+  came = performance.now();
 }
 
-// The body for someone of the campus: theirs, or one that looks the same age when it is not there.
-function bodyOf(name) {
+// The body for someone of the campus: theirs, or one that looks the same age when it is not there. id: their number, so that
+// those who wait for theirs do not all look the same. worn: how many people in sight have each body; the least seen one is taken.
+function bodyOf(name, id = Number(name.at(-1)) || 0, worn = null) {
   if (cast.bodies.has(name)) return name;
   if (name === 'cesal' && cast.bodies.has('prof2')) return 'prof2'; // grey hair at least
-  const list = CAST[1].filter((n) => n.startsWith('prof') === name.startsWith('prof') && cast.bodies.has(n));
-  return list[Number(name.at(-1)) % list.length || 0];
+  const teacher = name.startsWith('prof'), like = (n) => (teacher ? n.startsWith('prof') : /^(eleve|etudiant)/.test(n)) && cast.bodies.has(n);
+  const sent = [...cast.bodies.keys()].filter((n) => like(n) && cast.clothes.get(n).sent), list = sent.length ? sent : [...cast.bodies.keys()].filter(like);
+  const times = (n) => worn?.get(n) ?? 0, least = Math.min(...list.map(times)), rarest = list.filter((n) => times(n) === least);
+  return rarest.length ? rarest[id % rarest.length] : STAND_INS[teacher ? 0 : 1];
 }
-export function hasBody(name) { return cast.bodies.has(name); }
-export function personReady(name) { return cast.clips.has('sit') && !!bodyOf(name); }
+// Can anybody be drawn yet? Not before one knows where their clothes and their hair are: they would keep the colours of the picture.
+export const peopleReady = () => !!later;
+// The body to draw them with, or false. Asks for their own too. patient: they can still wait for it; soon: they are about to be drawn.
+// On a slow network, rather somebody missing for a while than a crowd of copies.
+const ALIKE = 2;
+export function personReady(name, patient = false, soon = true, id = undefined, worn = null) {
+  if (!later) return false;
+  const coming = !hasBody(name) && askBody(name, soon);
+  if (coming && patient) return false;
+  const body = bodyOf(name, id, worn);
+  return !(coming && worn?.get(body) >= ALIKE) && dressed(body) && body;
+}
 
-const ONCE_BACK = new Set(['talk', 'talk2', 'talk3', 'listen', 'laugh', 'phone', 'text', 'wait', 'sit']); // pieces of clips, played back and forth
+const ONCE_BACK = new Set(['talk', 'talk2', 'talk3', 'listen', 'laugh', 'phone', 'text', 'wait', ...SEATED]); // pieces of clips, played back and forth
 
-// Soft shadow under the feet, or people seem to hover over a sunlit ground.
+// The clip of somebody who would do the same with the other hand, turned to the other side: 'write~' for 'write'. Across the body
+// is the second axis of the root of the skeleton, and the third of every other bone.
+const I = new THREE.Quaternion(1, 0, 0, 0), J = new THREE.Quaternion(0, 1, 0, 0), K = new THREE.Quaternion(0, 0, 1, 0), BACK = K.clone().invert();
+export function mirrored(clip) {
+  const q = new THREE.Quaternion();
+  return new THREE.AnimationClip(clip.name + '~', clip.duration, clip.tracks.map((track) => {
+    const values = track.values.slice(), bone = track.name.split('.')[0];
+    if (track.getValueSize() === 3) for (let i = 0; i < values.length; i += 3) values[i] *= -1;
+    else for (let i = 0; i < values.length; i += 4) {
+      q.fromArray(values, i);
+      (bone === 'Bip01' ? q.premultiply(I).multiply(J) : bone === 'Bip01_Pelvis' ? q.premultiply(J).multiply(K) : q.premultiply(K).multiply(BACK)).toArray(values, i);
+    }
+    return new track.constructor(track.name.replace(/_([LR])_/, (_, s) => (s === 'L' ? '_R_' : '_L_')), track.times, values);
+  }));
+}
+function clipOf(name) {
+  if (name.endsWith('~') && !cast.clips.has(name) && cast.clips.has(name.slice(0, -1))) cast.clips.set(name, mirrored(cast.clips.get(name.slice(0, -1))));
+  return cast.clips.get(name) ?? cast.clips.get('idle');
+}
+
+// Soft shadow under the feet, or people seem to hover over a sunlit ground. See layShadow in evening.js.
 let shadowMesh = null;
 export function footShadow() {
+  if (evening) return castShadow();
   if (!shadowMesh) {
-    const c = Object.assign(document.createElement('canvas'), { width: 64, height: 64 }), x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+    const x = paper(64, 64), g = x.createRadialGradient(32, 32, 2, 32, 32, 31);
     g.addColorStop(0, 'rgba(0,0,0,.62)'); g.addColorStop(0.45, 'rgba(0,0,0,.34)'); g.addColorStop(1, 'rgba(0,0,0,0)');
     x.fillStyle = g; x.fillRect(0, 0, 64, 64);
     const geo = new THREE.PlaneGeometry(38, 38).rotateX(-Math.PI / 2).translate(0, 0.7, 0);
-    shadowMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    shadowMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(x.canvas), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
     shadowMesh.renderOrder = 1;
   }
   return shadowMesh.clone();
-}
-
-// Someone of the campus: only plays clips, holds nothing.
-export class Person {
-  constructor(name, id) {
-    this.root = new THREE.Group();
-    this.inner = SkeletonUtils.clone(cast.bodies.get(bodyOf(name)));
-    this.inner.scale.setScalar(SCALE * (0.96 + ((id * 37) % 9) / 100));
-    this.inner.rotation.y = Math.PI;
-    this.root.add(this.inner, footShadow());
-    this.mixer = new THREE.AnimationMixer(this.inner);
-    this.id = id;
-    this.standIn = bodyOf(name) !== name; // until theirs is loaded
-    this.move = null;
-  }
-
-  do(name, speed) {
-    if (name === 'run' && speed > 150 && cast.clips.has('sprint')) name = 'sprint';
-    const a = this.mixer.clipAction(cast.clips.get(name) ?? cast.clips.get('idle'));
-    if (name === 'walk' || name === 'run' || name === 'sprint') a.timeScale = Math.max(0.4, Math.min(2.2, speed / SCALE / LOOPS[name]));
-    if (this.move === a) return;
-    if (ONCE_BACK.has(name)) a.setLoop(THREE.LoopPingPong, Infinity);
-    a.reset().play();
-    a.time = (this.id * 1.7) % a.getClip().duration; // not all in step
-    if (this.move) this.move.crossFadeTo(a, 0.3, false);
-    this.move = a;
-  }
 }
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
@@ -140,7 +271,9 @@ const HAND = {
   R: { side: -1, fingers: new THREE.Vector3(-0.12, -0.3, -1), thumb: new THREE.Vector3(-0.1, 1, -0.3) },
   L: { side: 1, fingers: new THREE.Vector3(0.62, 0.3, -0.75), thumb: new THREE.Vector3(-0.75, 0.25, -0.55) },
   Lpistol: { side: 1, fingers: new THREE.Vector3(0.5, -0.25, -0.8), thumb: new THREE.Vector3(0.1, 1, -0.4) },
+  slice: { side: -1, fingers: new THREE.Vector3(-0.62, 0.32, 0.3), thumb: new THREE.Vector3(-0.1, 0.7, 0.75) },
   Lfree: { side: 1, fingers: new THREE.Vector3(0.45, 0.35, -0.8), thumb: new THREE.Vector3(0.3, 0.9, 0.2) },
+  Lunder: { side: 1, fingers: new THREE.Vector3(0.5, -0.45, -0.75), thumb: new THREE.Vector3(-0.35, 0.7, -0.6), elbow: new THREE.Vector3(-1, -0.1, 0.55) },
 };
 
 // On a bench press: up becomes along the bench, forward becomes up. LAID: the same turn, for a body that stood in the
@@ -149,52 +282,8 @@ const LYING = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().m
 const LAID = LYING.clone().multiply(new THREE.Quaternion().setFromAxisAngle(Y, -Math.PI)), NONE = new THREE.Quaternion();
 const SHOULDERS = [5, 22.5];
 
-const packMat = new THREE.MeshStandardMaterial({ color: '#4a4f3a', roughness: 0.9 });
-const kitMat = new THREE.MeshStandardMaterial({ color: '#2d3a55', roughness: 0.8 });
-
-export class CharacterModel {
-  // look: the character to be, on the campus; otherwise one of the team
-  constructor(team, id = 0, look = null) {
-    const names = look ? [bodyOf(look)] : CAST[team] || CAST[2];
-    this.standIn = !!look && names[0] !== look; // until theirs is loaded
-    this.team = team;
-    this.root = new THREE.Group();
-    this.inner = SkeletonUtils.clone(cast.bodies.get(names[id % names.length]));
-    this.inner.scale.setScalar(SCALE);
-    this.inner.rotation.y = Math.PI; // the library faces +z
-    this.root.add(this.inner);
-    this.bones = {};
-    this.inner.traverse((o) => { if (o.isBone) this.bones[o.name.replace('Bip01_', '')] = o; });
-    this.measure();
-
-    this.mixer = new THREE.AnimationMixer(this.inner);
-    this.actions = {};
-    for (const [name, clip] of cast.clips) this.actions[name] = this.mixer.clipAction(clip);
-    this.actions.death.setLoop(THREE.LoopOnce, 1);
-    this.actions.death.clampWhenFinished = true;
-    this.move = null;
-    this.play('idle', 0);
-    this.actions.idle.time = (id * 1.7) % 8; // not all in step
-
-    this.gun = new THREE.Group();
-    this.root.add(this.gun);
-    this.weapon = null;
-    this.weaponKey = undefined;
-    this.dead = false;
-    this.legYaw = 0; this.backwards = false; this.quickest = 1.7; // how much faster than the clip the legs may go
-    this.kick = 0; this.flinch = 0; this.flinchSide = 1; this.reload = 0; this.crouched = 0;
-
-    const pack = (w, h, d, mat, bone, at) => {
-      const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 1.4), mat);
-      m.position.set(...at); this.root.add(m); this.root.updateMatrixWorld(true);
-      this.bones[bone].attach(m);
-      m.visible = false;
-      return m;
-    };
-    this.bombPack = pack(11, 15, 6, packMat, 'Spine2', [0, 50, 7.5]);
-    this.kitPack = pack(6, 5, 3.4, kitMat, 'Pelvis', [6.5, 37, 4]);
-  }
-
+// The bones of a body, and how an arm reaches a place.
+class Bones {
   // Directions and lengths of the pose at rest, in the space of the model.
   measure() {
     this.root.updateMatrixWorld(true);
@@ -230,6 +319,223 @@ export class CharacterModel {
     }
   }
 
+  // Rotation of a bone in the space of the model.
+  turnOf(bone, out) {
+    out.copy(bone.quaternion);
+    for (let p = bone.parent; p && p !== this.root; p = p.parent) out.premultiply(p.quaternion);
+    return out;
+  }
+
+  setTurn(bone, q) { bone.quaternion.copy(this.turnOf(bone.parent, q3).invert().multiply(q)); }
+
+  placeOf(bone, out) {
+    out.set(0, 0, 0);
+    for (let p = bone; p && p !== this.root; p = p.parent) { p.updateMatrix(); out.applyMatrix4(p.matrix); }
+    return out;
+  }
+
+  // How a limb bends to bring its end to a point: the directions of its two parts. pole: where the elbow or the knee points.
+  limbTo(limb, to, pole) {
+    to.sub(this.placeOf(this.bones[limb.upper], new THREE.Vector3()));
+    const d = Math.min(limb.l1 + limb.l2 - 0.05, Math.max(2, to.length()));
+    to.normalize();
+    const cos = Math.max(-1, Math.min(1, (limb.l1 ** 2 + d ** 2 - limb.l2 ** 2) / (2 * limb.l1 * d)));
+    pole.addScaledVector(to, -pole.dot(to)).normalize();
+    const upper = to.clone().multiplyScalar(cos).addScaledVector(pole, Math.sqrt(1 - cos * cos));
+    return { upper, fore: to.clone().multiplyScalar(d).addScaledVector(upper, -limb.l1).normalize() };
+  }
+
+  // Brings the palm of a hand to a point of the gun: the arm bends at the elbow to follow.
+  hand(s, pose, point, aim) {
+    const fingers = v2.copy(pose.fingers).normalize().applyQuaternion(aim).clone();
+    const wrist = point.clone().applyQuaternion(aim).add(this.gun.position).addScaledVector(fingers, -3.1);
+    this.armTo(s, wrist, pose, pose.elbow ? v3.copy(pose.elbow) : v3.set(s === 'R' ? 0.75 : -0.35, -1, 0.15), NONE, aim);
+  }
+
+  // Bends an arm to bring its wrist to a point. laid: how the body lies, from standing; aim: what the hand is turned with.
+  armTo(s, wrist, pose, pole, laid, aim) {
+    const b = this.bones, arm = this.rest[s], { upper, fore } = this.limbTo(arm, wrist, pole);
+    const [d1, d2] = [arm.d1, arm.d2].map((d) => d.clone().applyQuaternion(laid)), [r1, r2, rh] = [arm.q1, arm.q2, arm.qh].map((q) => laid.clone().multiply(q));
+    this.setTurn(b[arm.upper], q2.setFromUnitVectors(d1, upper).multiply(r1));
+    const turned = frame(pose.fingers, pose.thumb, new THREE.Quaternion()).premultiply(aim).multiply(arm.frame).multiply(arm.qh);
+    // the forearm takes half of the twist of the wrist
+    const straight = q2.setFromUnitVectors(d2, fore).multiply(r2).clone();
+    const wristTurn = turned.clone().multiply(rh.invert()).multiply(r2).multiply(straight.clone().invert());
+    const along = v1.set(wristTurn.x, wristTurn.y, wristTurn.z).dot(fore);
+    let twist = 2 * Math.atan2(along, wristTurn.w);
+    if (twist > Math.PI) twist -= 2 * Math.PI; else if (twist < -Math.PI) twist += 2 * Math.PI;
+    this.setTurn(b[arm.fore], straight.premultiply(q1.setFromAxisAngle(fore, twist * 0.5)));
+    this.setTurn(b[arm.hand], turned);
+  }
+}
+
+const bonesOf = (body) => { const bones = {}; body.traverse((o) => { if (o.isBone) bones[o.name.replace('Bip01_', '')] = o; }); return bones; };
+
+// Someone of the campus: only plays clips. Their hands are empty, except for what carry() gives them.
+export class Person extends Bones {
+  // copy: how many people have the same body before them, see outfit() in looks.js
+  // body: theirs, or the one personReady() found for them
+  constructor(name, id, copy, body = bodyOf(name, id)) {
+    super();
+    this.root = new THREE.Group();
+    wear(body);
+    this.inner = SkeletonUtils.clone(cast.bodies.get(body));
+    const { tall, broad } = build(id);
+    this.tall = tall;
+    this.inner.scale.set(SCALE * broad, SCALE * tall, SCALE * broad);
+    this.inner.rotation.y = Math.PI;
+    this.root.add(this.inner, this.shade = footShadow());
+    dressBody(this.root);
+    this.mixer = new THREE.AnimationMixer(this.inner);
+    this.id = id;
+    this.standIn = body !== name; // until theirs is loaded
+    this.copy = this.standIn ? undefined : copy;
+    this.wears = body;
+    this.move = null;
+    this.mesh = this.inner.getObjectByProperty('isSkinnedMesh', true);
+    this.levels = cast.levels.get(body);
+    this.colour();
+  }
+
+  // Their own colours, on the clothes of the picture.
+  colour() {
+    const { regions } = cast, known = this.wears === COOK.name && regions ? [0, ...COOK.was] : regions?.people[this.wears];
+    if (!known || !evening) return;
+    const [at, ...was] = known, { columns, rows, sheet } = regions;
+    this.mesh.material = otherColours(this.mesh.material, { sheet, cell: [(at % columns) / columns, Math.floor(at / columns) / rows, 1 / columns, 1 / rows], was, now: outfit(this.id, this.wears, was, this.copy), places: PLACES[this.wears] });
+  }
+
+  // 0: the whole body. 1: only the head is whole. 2 and 3: with fewer triangles.
+  detail(level) {
+    const { levels } = this;
+    this.mesh.geometry = levels[Math.min(level, levels.length - 1)];
+    this.fromAfar?.(level >= 2); // the costume: objects/accessories.js
+  }
+
+  // fade: seconds to go from what they were doing to this
+  do(name, speed, fade = 0.3) {
+    if (name === 'run' && speed > 150 && cast.clips.has('sprint')) name = 'sprint';
+    const a = this.mixer.clipAction(clipOf(name));
+    if (name === 'walk' || name === 'run' || name === 'sprint') a.timeScale = Math.max(0.4, Math.min(2.2, speed / SCALE / LOOPS[name]));
+    if (this.move === a) return;
+    const plain = name.replace('~', ''), once = ONCE.has(plain);
+    if (ONCE_BACK.has(plain)) a.setLoop(THREE.LoopPingPong, Infinity);
+    if (once) { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
+    a.reset().play();
+    if (!once) a.time = (this.id * 1.7) % a.getClip().duration; // not all in step
+    if (this.move) this.move.crossFadeTo(a, fade, false);
+    this.move = a;
+  }
+  // Fit a costume in the pose at rest. The clip will then move it with its bone.
+  attach(bone, piece) {
+    this.bones ??= bonesOf(this.inner);
+    piece.scale.copy(this.inner.scale).divideScalar(SCALE); // as broad and as tall as they are: a hat would stand off a shorter head
+    this.root.add(piece);
+    this.bones[bone].attach(piece);
+    dressBody(piece);
+  }
+
+  // On a chair they are nearly all as tall, or their hands would be in the table or above it. k: 0 standing, 1 seated.
+  settle(k) { this.inner.scale.y = SCALE * (1 + (this.tall - 1) * (1 - 0.8 * k)); }
+
+  // Seconds that a clip lasts.
+  lasts(name) { return clipOf(name).duration; }
+
+  // The head goes towards somebody. yaw: rad from where the body faces, positive to their left, or null to stop.
+  look(yaw, dt) {
+    const want = yaw === null ? 0 : Math.max(-1.05, Math.min(1.05, yaw));
+    this.gaze = (this.gaze ?? 0) + (want - (this.gaze ?? 0)) * (1 - Math.exp(-dt * 5));
+    if (Math.abs(this.gaze) < 0.01) this.gaze = 0;
+  }
+
+  // A ball under the left arm, or a smaller object in the right hand.
+  carry(thing, item = 'ball') {
+    if (this.gun) return;
+    // measured at rest, facing ahead
+    const { root } = this, at = root.position.clone(), turn = root.quaternion.clone(), rest = bonesOf(cast.bodies.get(this.wears));
+    this.bones ??= bonesOf(this.inner);
+    for (const [name, bone] of Object.entries(this.bones)) { bone.position.copy(rest[name].position); bone.quaternion.copy(rest[name].quaternion); }
+    root.position.set(0, 0, 0); root.quaternion.identity();
+    this.measure();
+    root.position.copy(at); root.quaternion.copy(turn);
+    this.gun = thing; // what the hands go to
+    this.item = item;
+    root.add(thing);
+    dressBody(thing);
+    this.update(0);
+  }
+
+  update(dt) {
+    this.mixer.update(dt);
+    if (this.gaze) for (const [name, share] of [['Neck', 0.4], ['Head', 0.6]]) {
+      const bone = (this.bones ??= bonesOf(this.inner))[name];
+      this.setTurn(bone, q2.setFromAxisAngle(Y, this.gaze * share).multiply(this.turnOf(bone, q1)).clone());
+    }
+    if (!this.gun) return;
+    if (this.item !== 'ball') {
+      // Keep the glass upright and the keys hanging while the other arm gestures.
+      const pint = this.item === 'pint';
+      const offset = this.item === 'bouquet' ? v1.set(4, -4, -11) : v1.set(9, pint ? 3 : -6, pint ? -13 : -10);
+      this.placeOf(this.bones.Spine1, this.gun.position).add(offset);
+      for (const [bone, closed, open] of this.rest.R.fingers) bone.quaternion.copy(open).slerp(closed, pint ? 0.62 : 0.92);
+      this.hand('R', HAND.R, v1.set(pint ? 2 : 0.35, 0, pint ? -0.5 : 0.55), aimQ.identity());
+      return;
+    }
+    this.placeOf(this.bones.Spine1, this.gun.position).add(v1.set(-10, 0.5, -1)); // it moves with the chest
+    for (const [bone, closed, open] of this.rest.L.fingers) bone.quaternion.copy(open).slerp(closed, 0.35);
+    this.hand('L', HAND.Lunder, v1.set(-3.4, -2.6, -1.6), aimQ.identity());
+  }
+}
+
+const packMat = new THREE.MeshStandardMaterial({ color: '#4a4f3a', roughness: 0.9 });
+const kitMat = new THREE.MeshStandardMaterial({ color: '#2d3a55', roughness: 0.8 });
+const PACK = new RoundedBoxGeometry(11, 15, 6, 3, 1.4), KIT = new RoundedBoxGeometry(6, 5, 3.4, 3, 1.4); // the same for all
+
+export class CharacterModel extends Bones {
+  // look: the character to be, on the campus; otherwise one of the team
+  constructor(team, id = 0, look = null) {
+    super();
+    const names = look ? [bodyOf(look)] : CAST[team] || CAST[2], name = names[id % names.length];
+    wear(name);
+    this.standIn = !!look && name !== look; // until theirs is loaded
+    this.team = team;
+    this.root = new THREE.Group();
+    this.inner = SkeletonUtils.clone(cast.bodies.get(name));
+    this.inner.scale.setScalar(SCALE);
+    this.inner.rotation.y = Math.PI; // the library faces +z
+    this.root.add(this.inner);
+    dressBody(this.root);
+    this.bones = bonesOf(this.inner);
+    this.measure();
+
+    this.mixer = new THREE.AnimationMixer(this.inner);
+    this.actions = {};
+    for (const [name, clip] of cast.clips) this.actions[name] = this.mixer.clipAction(clip);
+    this.actions.death.setLoop(THREE.LoopOnce, 1);
+    this.actions.death.clampWhenFinished = true;
+    this.move = null;
+    this.play('idle', 0);
+    this.actions.idle.time = (id * 1.7) % 8; // not all in step
+
+    this.gun = new THREE.Group();
+    this.root.add(this.gun);
+    this.weapon = null;
+    this.weaponKey = undefined;
+    this.dead = false;
+    this.legYaw = 0; this.backwards = false; this.quickest = 1.7; // how much faster than the clip the legs may go
+    this.kick = 0; this.flinch = 0; this.flinchSide = 1; this.reload = 0; this.crouched = 0;
+
+    const pack = (shape, mat, bone, at) => {
+      const m = new THREE.Mesh(shape, mat);
+      m.position.set(...at); this.root.add(m); this.root.updateMatrixWorld(true);
+      this.bones[bone].attach(m);
+      m.visible = false;
+      return m;
+    };
+    this.bombPack = pack(PACK, packMat, 'Spine2', [0, 50, 7.5]);
+    this.kitPack = pack(KIT, kitMat, 'Pelvis', [6.5, 37, 4]);
+  }
+
   play(name, fade = 0.18) {
     if (this.move === name) return;
     const next = this.actions[name], prev = this.move && this.actions[this.move];
@@ -245,7 +551,7 @@ export class CharacterModel {
     this.weaponKey = key;
     this.weaponId = id;
     if (this.weapon) this.gun.remove(this.weapon);
-    this.weapon = id === 'c4' ? studioHeld(id) : id ? gunMesh(id, silenced) : null;
+    this.weapon = id === 'c4' ? weapons?.studioHeld(id) : id ? weapons?.gunMesh(id, silenced) : null;
     if (this.weapon) this.gun.add(this.weapon);
   }
 
@@ -360,19 +666,27 @@ export class CharacterModel {
     return !s.air && s.speed > 60 && (passed(0.07) || passed(0.57));
   }
 
-  // Rotation of a bone in the space of the model.
-  turnOf(bone, out) {
-    out.copy(bone.quaternion);
-    for (let p = bone.parent; p && p !== this.root; p = p.parent) out.premultiply(p.quaternion);
-    return out;
-  }
-
-  setTurn(bone, q) { bone.quaternion.copy(this.turnOf(bone.parent, q3).invert().multiply(q)); }
-
-  placeOf(bone, out) {
-    out.set(0, 0, 0);
-    for (let p = bone; p && p !== this.root; p = p.parent) { p.updateMatrix(); out.applyMatrix4(p.matrix); }
-    return out;
+  // Eats a slice of pizza taken age ms ago, over whatever the body is doing: after stroll(). Returns true when a bite is taken.
+  eat(age) {
+    const m = meal(age), { bones: b } = this, arm = this.rest.R;
+    if (!m) {
+      if (this.slice?.visible) { this.slice.show(null); for (const [bone, , open] of arm.fingers) bone.quaternion.copy(open); this.bites = 0; }
+      return false;
+    }
+    if (!this.slice) this.gun.add(this.slice = new Slice());
+    this.slice.show(m.bites);
+    // from in front of the chest to the mouth, the tip first
+    const head = this.placeOf(b.Head, v4).clone(), turn = this.turnOf(b.Head, new THREE.Quaternion()).multiply(q1.copy(this.rest.Head).invert());
+    const bite = biteOf(m.left), mouth = bite.at.applyQuaternion(turn).add(head);
+    this.gun.position.set(4.5, -12, -12.5).add(head).lerp(mouth, m.near);
+    this.gun.quaternion.identity().slerp(turn, m.near).multiply(q1.setFromAxisAngle(X, 0.3 + (bite.tilt - 0.3) * m.near));
+    const before = [arm.upper, arm.fore, arm.hand].map((n) => b[n].quaternion.clone());
+    this.hand('R', HAND.slice, v1.set(0, -0.4, 0.6), this.gun.quaternion);
+    [arm.upper, arm.fore, arm.hand].forEach((n, i) => b[n].quaternion.slerp(before[i], 1 - m.arm));
+    for (const [bone, closed, open] of arm.fingers) bone.quaternion.slerpQuaternions(open, closed, 0.55 * m.arm);
+    const bitten = m.bites > (this.bites ?? 0);
+    this.bites = m.bites;
+    return bitten;
   }
 
   upper(pitch, hold, armed) {
@@ -456,47 +770,13 @@ export class CharacterModel {
     this.fingers(true);
     for (const s of ['L', 'R']) {
       const side = s === 'R' ? -1 : 1, leg = r[s + 'leg'];
-      const { upper, fore } = this.bend(leg, new THREE.Vector3(-31, 4, side * 11), v3.set(-1, 1, side * 0.35));
+      const { upper, fore } = this.limbTo(leg, new THREE.Vector3(-31, 4, side * 11), v3.set(-1, 1, side * 0.35));
       this.setTurn(b[leg.upper], q2.setFromUnitVectors(v1.copy(leg.d1).applyQuaternion(LAID), upper).multiply(LAID).multiply(leg.q1));
       this.setTurn(b[leg.fore], q2.setFromUnitVectors(v1.copy(leg.d2).applyQuaternion(LAID), fore).multiply(LAID).multiply(leg.q2));
       this.setTurn(b[`${s}_Foot`], q2.setFromAxisAngle(Y, Math.PI / 2).multiply(leg.qf)); // flat on the floor, the toes away from the head
       const fingers = new THREE.Vector3(-0.35, 1, 0).normalize(), wrist = new THREE.Vector3(bar[0] + 0.9, bar[1], side * 13).addScaledVector(fingers, -3.1);
-      this.arm(s, wrist, { fingers, thumb: v4.set(0, 0, -side).clone() }, v3.set(-0.55, -0.6, side), LAID, NONE);
+      this.armTo(s, wrist, { fingers, thumb: v4.set(0, 0, -side).clone() }, v3.set(-0.55, -0.6, side), LAID, NONE);
     }
-  }
-
-  // How a limb bends to bring its end to a point: the directions of its two parts. pole: where the elbow or the knee points.
-  bend(limb, to, pole) {
-    to.sub(this.placeOf(this.bones[limb.upper], new THREE.Vector3()));
-    const d = Math.min(limb.l1 + limb.l2 - 0.05, Math.max(2, to.length()));
-    to.normalize();
-    const cos = Math.max(-1, Math.min(1, (limb.l1 ** 2 + d ** 2 - limb.l2 ** 2) / (2 * limb.l1 * d)));
-    pole.addScaledVector(to, -pole.dot(to)).normalize();
-    const upper = to.clone().multiplyScalar(cos).addScaledVector(pole, Math.sqrt(1 - cos * cos));
-    return { upper, fore: to.clone().multiplyScalar(d).addScaledVector(upper, -limb.l1).normalize() };
-  }
-
-  // Brings the palm of a hand to a point of the gun: the arm bends at the elbow to follow.
-  hand(s, pose, point, aim) {
-    const fingers = v2.copy(pose.fingers).normalize().applyQuaternion(aim).clone();
-    const wrist = point.clone().applyQuaternion(aim).add(this.gun.position).addScaledVector(fingers, -3.1);
-    this.arm(s, wrist, pose, v3.set(s === 'R' ? 0.75 : -0.35, -1, 0.15), NONE, aim);
-  }
-
-  // Bends an arm to bring its wrist to a point. laid: how the body lies, from standing; aim: what the hand is turned with.
-  arm(s, wrist, pose, pole, laid, aim) {
-    const b = this.bones, arm = this.rest[s], { upper, fore } = this.bend(arm, wrist, pole);
-    const [d1, d2] = [arm.d1, arm.d2].map((d) => d.clone().applyQuaternion(laid)), [r1, r2, rh] = [arm.q1, arm.q2, arm.qh].map((q) => laid.clone().multiply(q));
-    this.setTurn(b[arm.upper], q2.setFromUnitVectors(d1, upper).multiply(r1));
-    const turned = frame(pose.fingers, pose.thumb, new THREE.Quaternion()).premultiply(aim).multiply(arm.frame).multiply(arm.qh);
-    // the forearm takes half of the twist of the wrist
-    const straight = q2.setFromUnitVectors(d2, fore).multiply(r2).clone();
-    const wristTurn = turned.clone().multiply(rh.invert()).multiply(r2).multiply(straight.clone().invert());
-    const along = v1.set(wristTurn.x, wristTurn.y, wristTurn.z).dot(fore);
-    let twist = 2 * Math.atan2(along, wristTurn.w);
-    if (twist > Math.PI) twist -= 2 * Math.PI; else if (twist < -Math.PI) twist += 2 * Math.PI;
-    this.setTurn(b[arm.fore], straight.premultiply(q1.setFromAxisAngle(fore, twist * 0.5)));
-    this.setTurn(b[arm.hand], turned);
   }
 
   die() {

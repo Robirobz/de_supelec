@@ -13,6 +13,16 @@ export const isLook = (name) => LOOKS.some(([n]) => n === name);
 export const ACTS = ['idle', 'walk', 'run', 'talk', 'talk2', 'talk3', 'listen', 'laugh', 'phone', 'text', 'wait', 'sit', 'wave'];
 export const TALK_REACH = 100; // how far one can speak to somebody
 export const PC_REACH = 95;
+export const PIZZA_REACH = 95;
+export const EAT_MS = 10000; // for one slice
+
+// Where the pizzas are sold by the slice, at the stand of the cafeteria: the middle of the boards on the counter.
+export function findPizza(entities) {
+  const e = entities.find((x) => x.classname === 'env_prop' && x.kind === 'slices');
+  if (!e) return null;
+  const [x, y, z] = e.origin.split(/\s+/).map(Number);
+  return [x, y, z + Number(e.height ?? 0)];
+}
 
 // The computer of the student union office that still runs Counter-Strike: where it is, and where one stands in front of it.
 export function findPc(entities) {
@@ -22,4 +32,21 @@ export function findPc(entities) {
   // its back is towards +y before it is turned
   const out = [Math.sin(a), -Math.cos(a)];
   return { at: [x, y, z + 40], stand: [x + out[0] * 62, y + out[1] * 62, z + 37], yaw: (yaw + 90) % 360 };
+}
+
+// The gates between the places, before the entrance of each, in places/<place>/place.js. They are not in the maps: nothing
+// of a map, its light or what is seen from where is computed again when one moves.
+export { GATES } from './places.js';
+export const GATE_REACH = 90;
+
+// Whether one looks at it, or stands in it.
+export function facesGate({ at: [x, y] }, origin, yaw) {
+  const dx = x - origin[0], dy = y - origin[1], far = Math.hypot(dx, dy), a = yaw * Math.PI / 180;
+  return far < 25 || Math.cos(a) * dx + Math.sin(a) * dy > far * 0.5;
+}
+
+// The gate one stands close enough to go through, from either side: the nearest of a list. origin: the middle of the body.
+export function atGate(gates, [x, y, z]) {
+  const far = (gate) => Math.hypot(gate.at[0] - x, gate.at[1] - y);
+  return gates?.filter((gate) => far(gate) < GATE_REACH && Math.abs(gate.at[2] + 36 - z) < 50).sort((a, b) => far(a) - far(b))[0];
 }

@@ -9,9 +9,11 @@
 
 mod ai;
 mod codec;
+mod level;
 mod math;
 mod physics;
 mod play;
+mod street;
 #[cfg(test)]
 mod tests;
 #[cfg(target_arch = "wasm32")]
@@ -35,15 +37,17 @@ pub const BODY_R: f32 = 0.32;
 
 pub const HALF_TIME: f32 = 120.0;
 pub const WARMUP: f32 = 30.0;
+pub const REMATCH: f32 = 20.0; // to read how it went, before the next match
 pub const HUMANS: usize = 8;
 pub const PLAYERS: usize = 10;
 
 /// Bits of `Input::buttons`. What they do depends on who has the ball, see `play.rs`.
 pub mod button {
     pub const PASS: u8 = 1; // without the ball: change player
-    pub const SHOOT: u8 = 2; // without the ball: tackle, or slide when sprinting
+    pub const SHOOT: u8 = 2; // without the ball: tackle
     pub const THROUGH: u8 = 4; // without the ball: hold to press the carrier
     pub const SPRINT: u8 = 8;
+    pub const TRICK: u8 = 16; // without the ball: slide
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -75,6 +79,12 @@ pub enum Act {
     Fall,
     Dive,
     Hold, // a goalkeeper with the ball in the hands
+    // the moves of street.rs, always with the ball
+    Nutmeg,
+    Elastico,
+    Roulette,
+    Flick,
+    Beaten, // left behind by one of them
 }
 
 /// A kick asked for: decided when the button is let go, done as soon as the ball is within reach.
@@ -100,6 +110,9 @@ pub struct Player {
     pub stamina: f32,
     pub winded: bool,
     pub held: f32, // how long they have had the ball
+    pub safe: f32, // time during which a move keeps the ball out of reach
+    pub rest: f32, // time before the next move
+    last: Act,     // the last move: the same one again surprises nobody
     // the computer's plan, looked at again several times a second
     think: f32,
     goal: V2,
@@ -131,6 +144,7 @@ pub struct Ball {
     pub target: Option<u8>, // whom the pass is for
     pub loose: f32,         // time since nobody has it
     pub shot: bool,         // the last kick was a shot: goalkeepers dive
+    pub fire: bool,         // a super shot, until somebody stops it
 }
 
 /// What just happened, for sounds and announcements. Not part of the state.
@@ -144,6 +158,8 @@ pub enum Event {
     Save { player: u8 },
     Tackle { player: u8, won: bool },
     Goal { team: u8, scorer: u8, assist: Option<u8>, own: bool },
+    Trick { player: u8, act: Act, beaten: u8 },
+    Super { player: u8 },
     HalfTime,
     End,
 }
@@ -156,7 +172,9 @@ pub struct Match {
     pub clock: f32,   // time left in the half
     pub half: u8,
     pub score: [u8; 2],
-    pub kicking: u8, // the team that kicks off
+    pub kicking: u8,     // the team that kicks off
+    pub level: u8,       // how well the computer plays against people, 1 to 3: see level.rs
+    pub style: [f32; 2], // the gauge of each team: at 1, their next strong shot is a super shot
     pub ball: Ball,
     pub players: [Player; PLAYERS],
     pub humans: [Human; HUMANS],
@@ -193,6 +211,9 @@ impl Match {
             stamina: 1.0,
             winded: false,
             held: 0.0,
+            safe: 0.0,
+            rest: 0.0,
+            last: Act::None,
             think: 0.0,
             goal: V2::ZERO,
             fast: false,
@@ -215,6 +236,8 @@ impl Match {
             half: 0,
             score: [0, 0],
             kicking: (seed & 1) as u8,
+            level: 2,
+            style: [0.0; 2],
             ball: Ball {
                 pos: V2::ZERO,
                 z: BALL_R,
@@ -226,6 +249,7 @@ impl Match {
                 target: None,
                 loose: 0.0,
                 shot: false,
+                fire: false,
             },
             players: [player; PLAYERS],
             humans: [human; HUMANS],
@@ -264,6 +288,13 @@ impl Match {
             charge_t: 0.0,
         };
         Some(slot)
+    }
+
+    /// Nobody is waited for any more: before the first kick-off, or between two matches.
+    pub fn hurry(&mut self) {
+        if matches!(self.phase, Phase::Warmup | Phase::End) {
+            self.phase_t = 0.0;
+        }
     }
 
     pub fn leave(&mut self, slot: usize) {
@@ -315,6 +346,7 @@ impl Match {
                 pl.pos = V2(-0.65, 0.0) * side(team);
             }
             (pl.vel, pl.act, pl.act_t, pl.hands_off, pl.held, pl.think) = (V2::ZERO, Act::None, 0.0, 0.0, 0.0, 0.0);
+            (pl.safe, pl.rest, pl.last) = (0.0, 0.0, Act::None);
             pl.face = if team == 0 { 0.0 } else { core::f32::consts::PI };
             pl.goal = pl.pos;
             pl.stamina = pl.stamina.max(0.8);
@@ -330,6 +362,7 @@ impl Match {
             target: None,
             loose: 0.0,
             shot: false,
+            fire: false,
         };
         // whoever is alone on the kicking team takes it
         let mut alone = self.humans.iter_mut().filter(|h| h.used && h.team == self.kicking);
@@ -357,6 +390,7 @@ impl Match {
             }
             Phase::Warmup if self.phase_t <= 0.0 => {
                 self.events.push(Event::Whistle);
+                self.style = [0.0; 2];
                 return self.kick_off(3.0);
             }
             Phase::Play if self.clock <= 0.0 => {
@@ -367,7 +401,7 @@ impl Match {
                     self.enter(Phase::HalfTime, 5.0);
                     self.events.push(Event::HalfTime);
                 } else {
-                    self.enter(Phase::End, 12.0);
+                    self.enter(Phase::End, REMATCH);
                     self.events.push(Event::End);
                 }
             }
@@ -377,7 +411,7 @@ impl Match {
                 return self.kick_off(2.5);
             }
             Phase::End if self.phase_t <= 0.0 => {
-                (self.half, self.clock, self.score) = (0, HALF_TIME, [0, 0]);
+                (self.half, self.clock, self.score, self.style) = (0, HALF_TIME, [0, 0], [0.0; 2]);
                 return self.kick_off(3.0);
             }
             _ => {}
@@ -409,11 +443,12 @@ impl Match {
             let keeper = if b.pos.0 > 0.0 { 5 } else { 0 };
             self.ball.pos = V2(b.pos.0.signum() * (GOAL_X - 2.0), 0.0);
             (self.ball.z, self.ball.vz, self.ball.vel, self.ball.shot, self.ball.target) = (BALL_R, 0.0, V2::ZERO, false, None);
-            self.ball.touched = keeper;
+            (self.ball.touched, self.ball.fire) = (keeper, false);
             return;
         }
         let team = if b.pos.0 > 0.0 { 0 } else { 1 };
         let own = team_of(b.touched as usize) != team;
+        self.ball.fire = false;
         self.score[team] = self.score[team].saturating_add(1);
         self.kicking = 1 - team as u8;
         self.events.push(Event::Net);

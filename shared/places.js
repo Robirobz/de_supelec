@@ -1,62 +1,73 @@
-// The places of the campus, by name: shown under the small plan, and where the people of the campus go.
+// What is where: the maps, the places that have a name, the gates and the areas the picture needs to know. It is all written
+// in places/<place>/place.js, for the server too: add a place, a zone or a dropped group there (places/README.md).
+import SITE from '../places/index.js';
 
-// [name, x0, y0, x1, y1, lowest and highest feet]; the first that contains the player wins.
-export const PLACES = [
-  ['Entrée nord', 616, 3990, 1746, 4460],
-  ['Parvis nord', 0, 4000, 1960, 5680],
-  ['Self du RU', -334, -545, 421, -224, -1e9, 130],
-  ['Restaurant U', -334, -1356, 421, -545, -1e9, 130],
-  ['Escalier du RU', -800, -1250, -334, -576, -1e9, 130],
-  ['Escalier du RU', 421, -1250, 897, -528, -1e9, 130],
-  ['Sous-sol', 421, -528, 897, 740, -1e9, 130],
-  ['Amphi Janet', -2010, 4100, -236, 5262],
-  ['Gymnase', -570, 1148, 670, 3240],
-  ['Salle de muscu', -869, 2336, -630, 3005, -1e9, 130],
-  ['Salles de TD', -1489, 2336, -885, 3568, -1e9, 130],
-  ['Bibliothèque', -1521, 1344, -576, 3650, 130],
-  ['BDE', -1489, 257, -1200, 481, 130],
-  ['J2S', -1489, 17, -1200, 241, 130],
-  ['BDA', -931, -219, -640, 1, 130],
-  ['BDS', -931, 17, -640, 241, 130],
-  ['Court-Circuit', -931, 257, -640, 481, 130],
-  ['Couloir des assos', -1489, -245, -640, 485, 130],
-  ['Forum', 1195, 1243, 1587, 1549, 130],
-  ['CESAL', 1195, 2853, 1587, 3158, 130],
-  ['Salles est', 1195, 1549, 1587, 3158, 130],
-  ['Bureaux', -427, 514, 554, 740, 130],
-  ['Hall bleu', -1521, 118, -132, 1344, 130],
-  ['Stand pizza', -330, -1070, 425, -795, 130],
-  ['Cafétéria', -976, -1375, 992, -245, 130],
-  ['Entrée sud', -127, -2063, 225, -1375, 130],
-  ['Amphi Ferrié', -1085, -2118, -320, -1375, 130],
-  ['Amphi Blondel', 418, -2118, 1180, -1375, 130],
-  ['Amphi Mesny', -1875, -2118, -1085, -1080, 130],
-  ['Amphi Boucherot', 1180, -2118, 1991, -1080, 130],
-  ['Aile ouest', -1856, -1249, -651, 715],
-  ['Aile est', 669, -1400, 1626, 490],
-  ['Grand hall', 671, 490, 1619, 3997],
-  ['Hall nord', -1521, 3240, 671, 4100],
-  ['Galerie du gymnase', -651, 740, 671, 1148, 130],
-  ['Cour intérieure', -651, -245, 671, 1148],
-  ['Court de tennis', -5560, -4400, -4500, -3450],
-  ['Terrain de basket', -6560, -4400, -5860, -3500],
-  ['Terrain de sport', -7253, -4929, -2622, -3300],
-  ['Résidence A', -7980, 866, -5604, 1870],
-  ['Résidence B', -5100, -490, -4196, 1886],
-  ['Résidence C', -6620, -2060, -4244, -1150],
-  ['Résidence D', -8620, -4750, -7590, -3400], // closed: the ground around it
-  ['Résidence I', -11672, -3238, -7272, 1722],
-  ['Parvis', -900, -2900, 1100, -2063],
-];
+// A name that stands for several zones: one of the sets of the place.
+const zones = (place, list) => list.flatMap((z) => place.sets?.[z] ?? z);
+const mapOf = (place, { id, ...m }) => [id, { ...m, zones: zones(place, m.zones), ...(m.drop && { drop: { ...m.drop, zones: zones(place, m.drop.zones) } }) }];
+
+// The maps of the game: see « maps » in places/README.md. Without a choice, the first one is played.
+export const MAPS = Object.fromEntries(SITE.flatMap((p) => p.maps.map((m) => mapOf(p, m))));
+export const DEFAULT_MAP = Object.keys(MAPS)[0];
+
+// The place a map belongs to, and the map of a place that one walks around in.
+export const placeOf = (map) => SITE.find((p) => p.maps.some(({ id }) => id === map)) ?? SITE[0];
+const walk = (place) => place.maps.find((m) => m.stroll).id;
+
+// The gates between the places, by the map where they stand: a list for each.
+export const GATES = {};
+for (const { gates = [] } of SITE) for (const { on, ...gate } of gates) (GATES[on] ??= []).push(gate);
+
+// What the page says of each, by the map one walks around in: see « words » in places/README.md.
+export const WORDS = Object.fromEntries(SITE.map((p) => [walk(p), p.words]));
+
+// Those that have a name: shown under the small plan, and where the people go. [name, x0, y0, x1, y1, lowest and highest
+// feet]; the first that contains the player wins. Written in units of the map, or in those of a plan.
+const boxesOf = ({ plan = { scale: 1, origin: [0, 0] }, places = [] }) => {
+  const at = (x, y) => [plan.scale * x + plan.origin[0], plan.scale * y + plan.origin[1]];
+  return places.map(([name, x0, y0, x1, y1, ...feet]) => [name, ...at(x0, y0), ...at(x1, y1), ...feet]);
+};
+const boxes = new Map(SITE.map((p) => [p.id, boxesOf(p)]));
+export const placesOf = (map) => boxes.get(placeOf(map).id);
+export const PLACES = boxes.get(SITE[0].id), RENNES = boxes.get('rennes');
+
+// The walls of those that do not stand along the axes, [x, y] of each corner.
+export const OUTLINES = Object.fromEntries(SITE.flatMap(({ outlines = [] }) => outlines));
+const walls = new Map(SITE.flatMap(({ id, outlines = [] }) => boxes.get(id).map((box) => [box, outlines.find(([name]) => name === box[0])?.[1]])));
+
+// Whether a point is between the walls of a place: how many of them a line to the east crosses.
+function within(outline, x, y) {
+  let odd = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [ax, ay] = outline[i], [bx, by] = outline[j];
+    if (ay > y !== by > y && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) odd = !odd;
+  }
+  return odd;
+}
 
 // The place that contains a point, feet being its height; undefined outside of them all.
 export function placeAt(places, x, y, feet) {
-  return places.find(([, x0, y0, x1, y1, lo = -1e9, hi = 1e9]) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && feet >= lo && feet < hi)?.[0];
+  return places.find((box) => {
+    const [, x0, y0, x1, y1, lo = -1e9, hi = 1e9] = box;
+    return x >= x0 && x <= x1 && y >= y0 && y <= y1 && feet >= lo && feet < hi && (!walls.get(box) || within(walls.get(box), x, y));
+  })?.[0];
 }
 
-// Whether a player sits in a lecture theatre. The places are rectangles that spill over the lawn: there must be a roof overhead.
-export function inAmphi(world, { origin: [x, y, z], usehull }) {
-  if (!placeAt(PLACES, x, y, z - (usehull ? 18 : 36))?.startsWith('Amphi')) return false;
+// What is computed ahead for the picture of each, by the map one walks around in: see « area » in places/README.md.
+export const AREAS = Object.fromEntries(SITE.map((p) => [walk(p), { ...p.area, school: p.area.school ?? -Infinity }]));
+// They all lie in the same space, each between two lines from south to north: where a thing stands tells which one it
+// belongs to.
+const spaces = SITE.map((p) => [...p.space, AREAS[walk(p)]]);
+export function areaAt(x) {
+  for (const [west, east, area] of spaces) if (x >= west && x < east) return area;
+  return spaces[0][2];
+}
+
+// The lecture theatres' rectangles spill over the lawn, so check for a roof too.
+export function amphiAction(world, { origin: [x, y, z], usehull }) {
+  const place = placeAt(PLACES, x, y, z - (usehull ? 18 : 36));
+  if (!place?.startsWith('Amphi')) return null;
   const up = world.traceLine([x, y, z], [x, y, z + 1000]);
-  return up.fraction < 1 && !up.sky;
+  if (up.fraction >= 1 || up.sky) return null;
+  return place === 'Amphi Janet' ? 'projection' : 'exam';
 }

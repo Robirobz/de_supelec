@@ -22,6 +22,7 @@ const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 // One allowance of announcements for all creators: a script creating rooms in a loop cannot flood every screen.
 const ANNOUNCE_BURST: f64 = 5.0;
 const ANNOUNCE_EVERY: f64 = 5.0; // s
+const MOST_BY_HAND: u64 = 64 * 600; // ticks at once
 
 pub type SharedRoom = Arc<Mutex<Room>>;
 
@@ -43,12 +44,15 @@ pub struct Hub {
     rooms: Mutex<Rooms>,
     random: Random,
     diary: Diary,
+    by_hand: bool,
 }
 
 /// Somebody in a room.
 pub struct Seat {
     pub room: SharedRoom,
     pub id: u32,
+    /// which of their connections
+    pub visit: u32,
     pub players: usize,
 }
 
@@ -65,7 +69,34 @@ impl Hub {
         };
         let maps = MAPS.iter().map(|m| load(m.file)).collect::<Result<_, _>>()?;
         let rooms = Rooms { all: vec![], announcements: ANNOUNCE_BURST, announced: Instant::now() };
-        Ok(Self { maps, rooms: Mutex::new(rooms), random: random::secret(), diary })
+        Ok(Self { maps, rooms: Mutex::new(rooms), random: random::secret(), diary, by_hand: false })
+    }
+
+    /// For the tests of tools/check: nothing is left to chance, and time only goes on when `test` is told so.
+    pub fn by_hand(root: &Path, seed: u64, diary: Diary) -> Result<Self, String> {
+        Ok(Self { random: random::seeded(seed), by_hand: true, ..Self::new(root, diary)? })
+    }
+
+    pub fn is_by_hand(&self) -> bool {
+        self.by_hand
+    }
+
+    /// { t: "test", to: [x, y, z] of the feet, ticks, brief }: moves whoever asks there, lets that much time pass, and unless
+    /// brief tells how things stand.
+    /// Nothing at all in the real game.
+    pub fn test(&self, seat: Option<&Seat>, msg: &Value) -> Option<Value> {
+        if !self.by_hand {
+            return None;
+        }
+        let to: Vec<f64> = msg["to"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+        if let (Some(seat), Some(&[x, y, z])) = (seat, to.first_chunk()) {
+            lock(&seat.room).set_down(seat.id, [x, y, z]);
+        }
+        for _ in 0..msg["ticks"].as_u64().unwrap_or(0).min(MOST_BY_HAND) {
+            self.step();
+        }
+        let told = seat.filter(|_| msg["brief"] != true);
+        Some(json!({ "t": "test", "state": told.map(|s| lock(&s.room).state(s.id)) }))
     }
 
     fn new_code(&self, rooms: &Rooms) -> Option<String> {
@@ -96,19 +127,27 @@ impl Hub {
     pub fn enter(&self, msg: &Value, account: Option<i64>, link: Box<dyn Link>) -> Result<Seat, &'static str> {
         let text = |key: &str| msg[key].as_str();
         let mut rooms = lock(&self.rooms);
+        if text("t") == Some("back") {
+            return Self::come_back(&rooms, text("key").unwrap_or(""), &msg["team"], link).ok_or("gone");
+        }
+        // their last visit, when it ended without a goodbye
+        if let Some(key) = text("was") {
+            rooms.all.iter().for_each(|room| lock(room).forget(key));
+        }
         let room = match text("t") {
             Some("create") => {
                 let map = text("map").and_then(map_named).unwrap_or(0);
                 self.open(&mut rooms, map, msg["private"] == true, MAX_ROOMS).ok_or("full")?
             }
-            // the open world: the same for everyone, another one when it is full
+            // the open world: the same for everyone, another one when it is full. map: Gif unless another campus is asked for
             Some("campus") => {
+                let map = text("map").and_then(map_named).filter(|m| MAPS[*m].stroll).unwrap_or(*CAMPUS);
                 let space = |r: &&SharedRoom| {
                     let r = lock(r);
-                    r.campus.is_some() && !r.hidden && r.players.len() < r.max_players
+                    r.map_id == MAPS[map].id && !r.hidden && r.players.len() < r.max_players
                 };
                 let found = rooms.all.iter().find(space).cloned();
-                found.or_else(|| self.open(&mut rooms, CAMPUS, false, MAX_ROOMS + MAX_CAMPUSES)).ok_or("full")?
+                found.or_else(|| self.open(&mut rooms, map, false, MAX_ROOMS + MAX_CAMPUSES)).ok_or("full")?
             }
             _ => self.find_in(&rooms, text("code").unwrap_or("")).ok_or("notfound")?,
         };
@@ -131,12 +170,25 @@ impl Hub {
         } else {
             drop(r);
         }
-        Ok(Seat { room, id, players })
+        Ok(Seat { room, id, visit: 0, players })
     }
 
-    /// A football match starts in half a minute. from: the room and the number of who starts it.
-    pub fn announce_football(&self, code: &str, name: &str, from: Option<&(String, u32)>) {
-        let news = json!({ "t": "newfoot", "code": code, "n": name }).to_string();
+    /// Their connection broke: the same player goes on with this one, where they were.
+    fn come_back(rooms: &Rooms, key: &str, wish: &Value, link: Box<dyn Link>) -> Option<Seat> {
+        let mut link = Some(link);
+        rooms.all.iter().find_map(|room| {
+            let mut r = lock(room);
+            let id = r.come_back(key, wish, &mut link)?;
+            let p = &r.players[&id];
+            p.link.send(r.welcome(id).to_string());
+            Some(Seat { room: room.clone(), id, visit: p.visit, players: r.players.len() })
+        })
+    }
+
+    /// Somebody starts a mini-game of the campus (g: its name in client/games/index.js), which begins soon. from: the room
+    /// and the number of who starts it.
+    pub fn announce_play(&self, game: &str, code: &str, name: &str, from: Option<&(String, u32)>) {
+        let news = json!({ "t": "newplay", "g": game, "code": code, "n": name }).to_string();
         let host = |room: &str, id: u32| from.is_some_and(|f| f.0 == room && f.1 == id);
         Self::announce(&mut lock(&self.rooms), &news, host);
     }
@@ -180,10 +232,10 @@ impl Hub {
     }
 
     /// matches: what a deployment waits for (.github/workflows/wait-for-matches.yml). The campus walk does not count.
-    /// football: the matches in the gym, which run apart from the rooms.
-    pub fn health(&self, football: usize) -> Value {
+    /// apart: the games that do not run in the rooms, football and the relay.
+    pub fn health(&self, apart: usize) -> Value {
         let rooms = lock(&self.rooms);
-        let (mut players, mut matches) = (0, football);
+        let (mut players, mut matches) = (0, apart);
         for r in &rooms.all {
             let r = lock(r);
             players += r.players.len();

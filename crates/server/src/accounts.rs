@@ -7,7 +7,7 @@ use crate::mail::Mailer;
 use hmac::{Hmac, KeyInit, Mac};
 use rand::RngExt;
 use sha2::{Digest, Sha256};
-use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::postgres::{PgConnection, PgPool, PgPoolOptions};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -105,6 +105,7 @@ struct Inner {
     open: AtomicBool,
     /// Every reserved nickname, folded, and whose it is: read each time somebody enters a room.
     names: RwLock<HashMap<String, i64>>,
+    waiting: Mutex<Vec<Waiting>>,
     asks: Mutex<HashMap<String, (Instant, u32)>>,
 }
 
@@ -114,47 +115,91 @@ impl fmt::Debug for Accounts {
     }
 }
 
-/// The nickname as rooms show it.
+/// The nickname as rooms show it. They cut at 20 UTF-16 units, as the page does: what is checked must not be cut again.
 pub fn clean_name(name: &str) -> String {
-    let kept: String = name.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>')).collect();
-    kept.trim().chars().take(NAME_MOST).collect::<String>().trim_end().to_owned()
+    let kept: String = name.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>') && !turns(*c)).collect();
+    let mut units = 0;
+    let short = kept.trim().chars().take_while(|c| {
+        units += c.len_utf16();
+        units <= NAME_MOST
+    });
+    short.collect::<String>().trim_end().to_owned()
 }
 
-/// What is left of a nickname without what the eye may miss: capitals, accents, spaces, signs, and letters of other
-/// alphabets that look like ours.
+/// Marks that nobody sees and that write what follows from right to left.
+fn turns(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// What is left of a nickname without what the eye may miss: capitals, accents, spaces, signs, letters of other
+/// alphabets that look like ours, and i, l and 1, which are the same stroke in many fonts.
 pub fn fold(name: &str) -> String {
-    const ALIKE: [(char, &str); 22] = [
-        ('a', "àáâãäåāăąаα"),
-        ('c', "çćčс"),
-        ('d', "ďđ"),
-        ('e', "èéêëēėęěеε"),
-        ('g', "ğģ"),
-        ('h', "һ"),
-        ('i', "ìíîïīįıіι"),
-        ('j', "ј"),
-        ('k', "кκ"),
-        ('l', "ł"),
-        ('m', "м"),
-        ('n', "ñńňη"),
-        ('o', "òóôõöøōőоο0"),
-        ('p', "рρ"),
-        ('r', "řŕ"),
-        ('s', "śšşșѕ"),
-        ('t', "ţťțтτ"),
-        ('u', "ùúûüūůűųυ"),
-        ('v', "ν"),
-        ('x', "хχ"),
-        ('y', "ýÿу"),
-        ('z', "źżž"),
+    // from the tables of Unicode for letters with accents, in circles or as signs, by hand for the other alphabets
+    #[rustfmt::skip]
+    const ALIKE: [(char, &str); 25] = [
+        ('a', "àáâãäåāăąǎǟǡǻȁȃȧɑάαаӑӓḁạảấầẩẫậắằẳẵặἀἁἂἃἄἅἆἇὰάᾀᾁᾂᾃᾄᾅᾆᾇᾰᾱᾲᾳᾴᾶᾷₐⓐᴀꓮᎪ"),
+        ('b', "βϐвḃḅḇℬⓑʙꓐᏴ"),
+        ('c', "çćĉċčϲсḉℂℭⅽⓒᴄꓚᏟ"),
+        ('d', "ďđԁḋḍḏḑḓⅅⅆⅾⓓᴅꓓᎠ"),
+        ('e', "èéêëēĕėęěȅȇȩέεϵеѐёҽӗḕḗḙḛḝẹẻẽếềểễệἐἑἒἓἔἕὲέₑℯℰⅇⓔᴇꓰᎬ"),
+        ('f', "ƒḟℱⓕꜰꓝ"),
+        ('g', "ĝğġģǧǵɡցḡℊⓖɢꓖᏀ"),
+        ('h', "ĥȟнһհḣḥḧḩḫẖₕℋℌℍℎⓗʜꓧᎻᏂ"),
+        ('i', "1lìíîïĩīĭįıĺļľłǐȉȋɩΐίιϊіїӏḭḯḷḹḻḽỉịἰἱἲἳἴἵἶἷὶίιῐῑῒΐῖῗⁱ₁ₗℐℑℒℓℹⅈⅰⅼⓘⓛɪʟꓡꓲᎥᏞ"),
+        ('j', "ĵǰјⅉⓙᴊꓙᎫ"),
+        ('k', "ķǩκϰкќḱḳḵₖⓚᴋꓗᏦ"),
+        ('m', "µμмḿṁṃₘℳⅿⓜᴍꓟᎷ"),
+        ('n', "ñńņňǹήηпոṅṇṉṋἠἡἢἣἤἥἦἧὴήᾐᾑᾒᾓᾔᾕᾖᾗῂῃῄῆῇⁿₙℕⓝɴꓠ"),
+        ('o', "0òóôõöøōŏőơǒǫǭȍȏȫȭȯȱοσόоӧօסᴏṍṏṑṓọỏốồổỗộớờởỡợὀὁὂὃὄὅὸό⁰₀ₒℴⓞꓳ"),
+        ('p', "ρϱрṕṗῤῥₚℙⓟᴘꓑᏢ"),
+        ('q', "ԛզℚⓠꞯ"),
+        ('r', "ŕŗřȑȓгѓṙṛṝṟℛℜℝⓡʀꓣᎡᏒ"),
+        ('s', "śŝşšſșѕṡṣṥṧṩẛₛⓢꜱꓢᏕᏚ"),
+        ('t', "ţťțτтṫṭṯṱẗₜⓣᴛꓔᎢ"),
+        ('u', "ùúûüũūŭůűųưǔǖǘǚǜȕȗʋΰυϋύϒϓϔսᴜṳṵṷṹṻụủứừửữựὐὑὒὓὔὕὖὗὺύῠῡῢΰῦῧⓤꓴ"),
+        ('v', "νѵѷᴠṽṿⅴⓥꓦᏙ"),
+        ('w', "ŵωώԝᴡẁẃẅẇẉẘὠὡὢὣὤὥὦὧὼώᾠᾡᾢᾣᾤᾥᾦᾧῲῳῴῶῷⓦꓪᎳᏔ"),
+        ('x', "χхẋẍₓⅹⓧꓫ"),
+        ('y', "ýÿŷȳγуўүӯӱӳყẏẙỳỵỷỹⓨʏꓬᎩᎽ"),
+        ('z', "źżžζᴢẑẓẕℤℨⓩꓜᏃ"),
     ];
-    let letters = name.chars().flat_map(char::to_lowercase).filter(|c| c.is_alphanumeric());
-    letters.map(|c| ALIKE.iter().find(|(_, others)| others.contains(c)).map_or(c, |(plain, _)| *plain)).collect()
+    let ours = |c: char| ALIKE.iter().find(|(_, others)| others.contains(c)).map_or(c, |(plain, _)| *plain);
+    // before the small letters too: those of Cherokee do not look like its capitals
+    let letters = name.chars().map(plain_form).map(ours).flat_map(char::to_lowercase);
+    let seen =
+        letters.filter(|c| c.is_alphanumeric() && !over(*c) && !matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')); // blank letters
+    seen.map(ours).collect()
+}
+
+/// Marks above, below or inside the letter before them, that Unicode counts as letters: small Latin letters, the points of
+/// Hebrew and Arabic.
+fn over(c: char) -> bool {
+    matches!(u32::from(c), 0x300..=0x36f | 0x591..=0x5c7 | 0x610..=0x61a | 0x64b..=0x65f | 0x670 | 0x6d6..=0x6dc | 0x6df..=0x6e8 | 0x6ea..=0x6ed)
+}
+
+/// Wide letters (Ａ), mathematical ones (𝐀), those in a box and the Greek capitals whose small letter looks like another of ours.
+fn plain_form(c: char) -> char {
+    let nth = |first: u8, n: u32| char::from(first + n as u8);
+    match u32::from(c) {
+        n @ 0xff01..=0xff5e => nth(b'!', n - 0xff01),
+        n @ 0x1d400..=0x1d6a3 => match (n - 0x1d400) % 52 {
+            k @ 0..26 => nth(b'A', k),
+            k => nth(b'a', k - 26),
+        },
+        n @ 0x1d7ce..=0x1d7ff => nth(b'0', (n - 0x1d7ce) % 10),
+        n @ (0x1f130..=0x1f149 | 0x1f150..=0x1f169 | 0x1f170..=0x1f189) => nth(b'A', (n - 0x1f130) % 32), // 🅰
+        0x397 => 'h',                                                                                     // Η
+        0x3a5 => 'y',                                                                                     // Υ
+        _ => c,
+    }
 }
 
 /// A nickname one can keep, and its folded form. Not the names given to those who choose none.
 fn reservable(name: &str) -> Result<(String, String), No> {
-    let (name, folded) = (clean_name(name), fold(name));
-    let given = folded.strip_prefix("joueur").is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || c == 'o'));
+    let name = clean_name(name);
+    let folded = fold(&name); // of what is kept: the rest is not shown
+    let given =
+        folded.strip_prefix("joueur").is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit() || matches!(c, 'o' | 'i')));
     if folded.chars().count() < 2 || given { Err(No::Name) } else { Ok((name, folded)) }
 }
 
@@ -166,6 +211,40 @@ fn clean_email(email: &str) -> Result<String, No> {
     });
     let plain = email.chars().all(|c| !c.is_whitespace() && !c.is_control() && !"<>,;:\"()[]\\".contains(c));
     if good && plain && email.len() <= 254 { Ok(email) } else { Err(No::Email) }
+}
+
+/// An account whose nickname, as nicknames are compared now, another one holds: it gets it when the other leaves it. Until
+/// then it keeps the form of an earlier version.
+#[derive(Clone, sqlx::FromRow)]
+struct Waiting {
+    id: i64,
+    name: String,
+    folded: String,
+}
+
+/// Gives those who wait the nicknames that nobody holds any more. Returns who got theirs.
+async fn settle(db: &mut PgConnection, mut waiting: Vec<Waiting>) -> Result<Vec<Waiting>, sqlx::Error> {
+    let mut settled = vec![];
+    loop {
+        let before = waiting.len();
+        let mut left = vec![];
+        for one in waiting {
+            // the place may be free later, when the account that has it has moved
+            let change = "update accounts set folded = $3 where id = $1 and name = $2 \
+                          and not exists (select from accounts where folded = $3)";
+            let done = sqlx::query(change).bind(one.id).bind(&one.name).bind(&one.folded).execute(&mut *db).await?;
+            if done.rows_affected() == 0 { &mut left } else { &mut settled }.push(one);
+        }
+        if left.len() == before {
+            return Ok(settled);
+        }
+        waiting = left;
+    }
+}
+
+/// Goes on even when whoever asked has left: what has changed in the database then changes here too.
+async fn to_the_end<T: Send + 'static>(work: impl Future<Output = Result<T, No>> + Send + 'static) -> Result<T, No> {
+    tokio::spawn(work).await.unwrap_or(Err(No::Closed))
 }
 
 fn hashed(token: &str) -> Vec<u8> {
@@ -212,7 +291,13 @@ impl Accounts {
     /// Closed until `prepare` succeeds.
     pub fn new(db: PgPool, key: &str, mailer: Mailer) -> Self {
         let store = Store { db, key: key.as_bytes().to_vec(), mailer };
-        Self(Some(Arc::new(Inner { store, open: AtomicBool::new(false), names: RwLock::default(), asks: Mutex::default() })))
+        Self(Some(Arc::new(Inner {
+            store,
+            open: AtomicBool::new(false),
+            names: RwLock::default(),
+            waiting: Mutex::default(),
+            asks: Mutex::default(),
+        })))
     }
 
     /// Creates what is missing in the database, and reads the nicknames.
@@ -225,8 +310,18 @@ impl Accounts {
             .execute(db)
             .await?;
         sqlx::query("delete from codes where sent_at < now() - interval '1 day'").execute(db).await?;
-        let names = sqlx::query_as::<_, (String, i64)>("select folded, id from accounts").fetch_all(db).await?;
+        // Those reserved by an earlier version are compared as this one does. Of two that have become the same, the older
+        // account answers for both; the other keeps its own when signed in.
+        let mut db = db.begin().await?;
+        let mut waiting: Vec<Waiting> =
+            sqlx::query_as("select id, name, folded from accounts order by id").fetch_all(&mut *db).await?;
+        waiting.retain_mut(|one| fold(&one.name) != std::mem::replace(&mut one.folded, fold(&one.name)));
+        let settled = settle(&mut db, waiting.clone()).await?;
+        waiting.retain(|one| settled.iter().all(|other| other.id != one.id));
+        let names: Vec<(String, i64)> = sqlx::query_as("select folded, id from accounts").fetch_all(&mut *db).await?;
+        db.commit().await?;
         *inner.names.write().unwrap_or_else(PoisonError::into_inner) = names.into_iter().collect();
+        *inner.waiting.lock().unwrap_or_else(PoisonError::into_inner) = waiting;
         inner.open.store(true, Relaxed);
         Ok(())
     }
@@ -273,7 +368,7 @@ impl Accounts {
         match (guest, self.inner()) {
             (Guest::Signed(account), _) => Ok(account.name.clone()),
             (Guest::Unknown, Ok(inner)) if inner.holder(&fold(&clean_name(asked))).is_some() => Err(No::Taken),
-            _ => Ok(asked.to_owned()),
+            _ => Ok(clean_name(asked)), // the very name that was checked
         }
     }
 
@@ -312,6 +407,11 @@ impl Accounts {
 
     /// Signs in with the code. An address without a nickname reserves this one; the others keep theirs.
     pub async fn open_session(&self, email: &str, code: &str, name: &str) -> Result<Opened, No> {
+        let (accounts, email, code, name) = (self.clone(), email.to_owned(), code.to_owned(), name.to_owned());
+        to_the_end(async move { accounts.open(&email, &code, &name).await }).await
+    }
+
+    async fn open(&self, email: &str, code: &str, name: &str) -> Result<Opened, No> {
         let inner = self.inner()?;
         let (email, store) = (clean_email(email)?, &inner.store);
         let (key, code): (_, String) = (store.keyed(&email), code.chars().filter(char::is_ascii_digit).collect());
@@ -326,12 +426,12 @@ impl Accounts {
         let mut db = store.db.begin().await?;
         let known: Option<Account> =
             sqlx::query_as("select id, name from accounts where email = $1").bind(&key).fetch_optional(&mut *db).await?;
-        let account = match known {
-            Some(account) => account,
+        let (account, reserved): (Account, _) = match known {
+            Some(account) => (account, None),
             None => {
                 let (name, folded) = reservable(name)?;
                 let new = "insert into accounts (email, name, folded) values ($1, $2, $3) returning id, name";
-                sqlx::query_as(new).bind(&key).bind(name).bind(folded).fetch_one(&mut *db).await?
+                (sqlx::query_as(new).bind(&key).bind(name).bind(&folded).fetch_one(&mut *db).await?, Some(folded))
             }
         };
         // It counts for the day, but opens nothing more.
@@ -340,7 +440,9 @@ impl Accounts {
         let session = sqlx::query("insert into sessions (token, account) values ($1, $2)");
         session.bind(hashed(&token)).bind(account.id).execute(&mut *db).await?;
         db.commit().await?;
-        inner.rename(account.id, Some(fold(&account.name)));
+        if let Some(folded) = reserved {
+            inner.remember(account.id, Some(folded), vec![]);
+        }
         Ok(Opened { token, account })
     }
 
@@ -366,27 +468,41 @@ impl Accounts {
 
     /// Another nickname instead of the one they had, which anyone can take from now on.
     pub async fn rename(&self, token: Option<&str>, name: &str) -> Result<Account, No> {
-        let inner = self.inner()?;
-        let (id, (name, folded)) = (self.signed(token).await?.id, reservable(name)?);
-        let change = sqlx::query("update accounts set name = $2, folded = $3 where id = $1");
-        change.bind(id).bind(&name).bind(&folded).execute(&inner.store.db).await?;
-        inner.rename(id, Some(folded));
-        Ok(Account { id, name })
+        let (accounts, token, name) = (self.clone(), token.map(str::to_owned), name.to_owned());
+        to_the_end(async move {
+            let inner = accounts.inner()?;
+            let (id, (name, folded)) = (accounts.signed(token.as_deref()).await?.id, reservable(&name)?);
+            let mut db = inner.store.db.begin().await?;
+            let change = sqlx::query("update accounts set name = $2, folded = $3 where id = $1");
+            if change.bind(id).bind(&name).bind(&folded).execute(&mut *db).await?.rows_affected() == 0 {
+                return Err(No::SignedOut); // erased in the meantime
+            }
+            let settled = settle(&mut db, inner.waiting()).await?;
+            db.commit().await?;
+            inner.remember(id, Some(folded), settled);
+            Ok(Account { id, name })
+        })
+        .await
     }
 
     /// Erases the account and everything kept with it.
     pub async fn delete(&self, token: Option<&str>) -> Result<(), No> {
-        let inner = self.inner()?;
-        let id = self.signed(token).await?.id;
-        let mut db = inner.store.db.begin().await?;
-        sqlx::query("delete from codes where email = (select email from accounts where id = $1)")
-            .bind(id)
-            .execute(&mut *db)
-            .await?;
-        sqlx::query("delete from accounts where id = $1").bind(id).execute(&mut *db).await?;
-        db.commit().await?;
-        inner.rename(id, None);
-        Ok(())
+        let (accounts, token) = (self.clone(), token.map(str::to_owned));
+        to_the_end(async move {
+            let inner = accounts.inner()?;
+            let id = accounts.signed(token.as_deref()).await?.id;
+            let mut db = inner.store.db.begin().await?;
+            sqlx::query("delete from codes where email = (select email from accounts where id = $1)")
+                .bind(id)
+                .execute(&mut *db)
+                .await?;
+            sqlx::query("delete from accounts where id = $1").bind(id).execute(&mut *db).await?;
+            let settled = settle(&mut db, inner.waiting()).await?;
+            db.commit().await?;
+            inner.remember(id, None, settled);
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -395,10 +511,21 @@ impl Inner {
         self.names.read().unwrap_or_else(PoisonError::into_inner).get(folded).copied()
     }
 
-    fn rename(&self, id: i64, folded: Option<String>) {
+    fn waiting(&self) -> Vec<Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// What has just been written: the nickname that this account holds, if any, and those who got theirs because of it.
+    fn remember(&self, id: i64, folded: Option<String>, settled: Vec<Waiting>) {
+        self.waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|one| one.id != id && settled.iter().all(|other| other.id != one.id));
         let mut names = self.names.write().unwrap_or_else(PoisonError::into_inner);
-        names.retain(|_, holder| *holder != id);
+        // somebody else may already hold what they leave: only their own goes
+        names.retain(|_, holder| *holder != id && settled.iter().all(|one| one.id != *holder));
         names.extend(folded.map(|name| (name, id)));
+        names.extend(settled.into_iter().map(|one| (one.folded, one.id)));
     }
 
     fn may_ask(&self, from: &str) -> bool {

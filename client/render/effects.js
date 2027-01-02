@@ -1,34 +1,56 @@
 // Short-lived visual effects: tracers, bullet holes, sparks, blood, glass shards, explosions.
 
 import * as THREE from '/vendor/three.module.js';
+import { paper } from './memory.js';
 import { q2t } from './world.js';
-import { flashTexture } from './models.js';
+import { Marks, CHIPS, rng } from './marks.js';
 
 function dotTexture(inner, outer) {
-  const c = document.createElement('canvas');
-  c.width = c.height = 32;
-  const ctx = c.getContext('2d');
+  const ctx = paper(32, 32);
   const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
   g.addColorStop(0, inner);
   g.addColorStop(0.55, inner);
   g.addColorStop(1, outer);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 32, 32);
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(ctx.canvas);
   t.colorSpace = THREE.NoColorSpace;
   return t;
 }
 
+const PIECES = { wine: '#2f5a34', beer: '#6b3d17', cup: '#d8d2c4' }, MOST_PIECES = 240; // what bottles and cups leave
 const Y_UP = new THREE.Vector3(0, 1, 0);
+
+// The fire at the end of a barrel, from both sides of the gun.
+let _flashTex = null;
+export function flashTexture() {
+  if (_flashTex) return _flashTex;
+  const ctx = paper(64, 64);
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,230,1)');
+  g.addColorStop(0.3, 'rgba(255,200,90,0.9)');
+  g.addColorStop(1, 'rgba(255,120,0,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    const r = i % 2 ? 12 : 32;
+    ctx.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r);
+  }
+  ctx.fill();
+  _flashTex = new THREE.CanvasTexture(ctx.canvas);
+  _flashTex.colorSpace = THREE.NoColorSpace;
+  return _flashTex;
+}
 
 export class Effects {
   constructor(scene) {
     this.scene = scene;
     this.items = [];
     this.decals = [];
-    this.maxDecals = 200;
+    this.maxDecals = 200; // of blood
+    this.marks = new Marks(scene);
     this.decalGeo = new THREE.PlaneGeometry(2.4, 2.4);
-    this.decalMat = new THREE.MeshBasicMaterial({ map: dotTexture('rgba(20,18,15,0.95)', 'rgba(20,18,15,0)'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     this.bloodDecalMat = new THREE.MeshBasicMaterial({ map: dotTexture('rgba(110,0,0,0.85)', 'rgba(110,0,0,0)'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     this.sparkMat = new THREE.SpriteMaterial({ map: dotTexture('rgba(255,230,160,1)', 'rgba(255,160,40,0)'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
     this.dustMat = new THREE.SpriteMaterial({ map: dotTexture('rgba(170,160,140,0.6)', 'rgba(170,160,140,0)'), depthWrite: false, transparent: true });
@@ -44,9 +66,18 @@ export class Effects {
     sg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     this.streakGeo = sg;
     this.streakMat = new THREE.MeshBasicMaterial({ vertexColors: true, color: '#fff0c8', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    this.chipMats = Object.fromEntries(Object.entries(CHIPS).map(([kind, color]) => [kind, new THREE.SpriteMaterial({ map: this.dustMat.map, color, depthWrite: false, transparent: true })]));
     this.glassMat = new THREE.MeshBasicMaterial({ color: '#a9c8e0', transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
     this.shardGeo = new THREE.BufferGeometry();
     this.shardGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 3, 0.5, 0, 1, 3, 0], 3));
+    const piece = (color) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+    this.pieceMats = Object.fromEntries(Object.entries(PIECES).map(([look, color]) => [look, piece(color)]));
+    this.drinkMats = { wine: new THREE.SpriteMaterial({ map: this.dustMat.map, color: '#5a0f1c', depthWrite: false, transparent: true }), beer: new THREE.SpriteMaterial({ map: this.dustMat.map, color: '#d9a544', depthWrite: false, transparent: true }) };
+    this.rubble = new THREE.InstancedMesh(this.shardGeo, piece('#ffffff'), MOST_PIECES);
+    this.rubble.count = 0;
+    this.rubble.frustumCulled = false;
+    this.nextPiece = 0;
+    scene.add(this.rubble);
   }
 
   add(obj, life, update) {
@@ -97,25 +128,31 @@ export class Effects {
     s.material.rotation = Math.random() * Math.PI;
   }
 
-  // onto: the object that carries the mark, when it moves (the leaf of a door)
-  decal(posQ, normalQ, blood = false, onto = null) {
-    const m = new THREE.Mesh(this.decalGeo, blood ? this.bloodDecalMat : this.decalMat);
+  // onto: the object that carries the stain, when it moves (the leaf of a door)
+  bloodSplat(posQ, normalQ, onto = null) {
+    const m = new THREE.Mesh(this.decalGeo, this.bloodDecalMat);
     const n = q2t(normalQ).normalize();
     q2t(posQ, m.position).addScaledVector(n, 0.08);
     m.lookAt(m.position.clone().add(n));
     m.rotateZ(Math.random() * Math.PI);
-    if (blood) m.scale.setScalar(3 + Math.random() * 3);
+    m.scale.setScalar(3 + Math.random() * 3);
     this.scene.add(m);
     if (onto) onto.attach(m);
     this.decals.push(m);
     if (this.decals.length > this.maxDecals) this.decals.shift().removeFromParent();
   }
 
-  impact(posQ, normalQ, sky = false, onto = null) {
+  // kind: what was hit, see marks.js, or null for no mark. scale: how large the bullet is
+  impact(posQ, normalQ, { sky = false, onto = null, kind = 'plaster', scale = 1 } = {}) {
     if (sky) return;
-    if (normalQ) this.decal(posQ, normalQ, false, onto);
     const n = normalQ || [0, 0, 1];
-    for (let i = 0; i < 4; i++) {
+    if (normalQ && kind) this.marks.add(kind, q2t(posQ, new THREE.Vector3()), q2t(normalQ, new THREE.Vector3()).normalize(), scale, onto);
+    const chip = this.chipMats[kind ?? 'wood'];
+    for (let i = 0; i < 5; i++) {
+      const v = [n[0] * (40 + Math.random() * 70) + (Math.random() - 0.5) * 90, n[1] * (40 + Math.random() * 70) + (Math.random() - 0.5) * 90, n[2] * 60 + Math.random() * 90];
+      this.sprite(chip, posQ, 0.7 + Math.random() * 0.8, 0.45 + Math.random() * 0.25, v, 500);
+    }
+    for (let i = 0; i < (kind === 'metal' ? 8 : kind === 'plaster' ? 2 : 0); i++) {
       const v = [n[0] * 60 + (Math.random() - 0.5) * 120, n[1] * 60 + (Math.random() - 0.5) * 120, n[2] * 60 + Math.random() * 80];
       this.sprite(this.sparkMat, posQ, 1.2, 0.15 + Math.random() * 0.1, v, 400);
     }
@@ -129,8 +166,6 @@ export class Effects {
     }
     this.sprite(this.bloodMat, posQ, 7, 0.25, null, 0, 1.2);
   }
-
-  bloodSplat(posQ, normalQ, onto = null) { this.decal(posQ, normalQ, true, onto); }
 
   glass(mins, maxs) {
     const n = 26;
@@ -151,6 +186,45 @@ export class Effects {
         m.rotation.x += spin.x * dt; m.rotation.y += spin.y * dt; m.rotation.z += spin.z * dt;
       });
     }
+  }
+
+  // A bottle or a cup in pieces, that stay where they fall until the next round. ground(p): height of what is under a point
+  smash({ base, top, r, look }, dirQ, ground) {
+    const color = new THREE.Color(PIECES[look]), wet = look !== 'cup', h = top[2] - base[2], chance = rng(Math.round(base[0] * 8) * 73856093 ^ Math.round(base[1] * 8) * 19349663);
+    for (let i = 0; i < 14; i++) {
+      const at = [base[0] + (chance() - 0.5) * r * 2, base[1] + (chance() - 0.5) * r * 2, base[2] + chance() * h];
+      const v = [dirQ[0] * 45 + (chance() - 0.5) * 110, dirQ[1] * 45 + (chance() - 0.5) * 110, 20 + chance() * 90];
+      const spin = [chance() * 14, chance() * 14], size = 0.35 + chance() * 0.55;
+      const m = new THREE.Mesh(this.shardGeo, this.pieceMats[look]);
+      m.scale.setScalar(size);
+      q2t(at, m.position);
+      let floor = null;
+      this.add(m, 2, (it, dt) => {
+        v[2] -= 700 * dt;
+        for (let k = 0; k < 3; k++) at[k] += v[k] * dt;
+        if (v[2] < 0) floor ??= ground([at[0], at[1], at[2] + 1]); // on the way down: the table, or past its edge
+        m.rotation.x += spin[0] * dt; m.rotation.y += spin[1] * dt;
+        q2t(at, m.position);
+        if (floor !== null && at[2] <= floor + 0.15) {
+          m.position.y = floor + 0.15;
+          m.rotation.set(-Math.PI / 2 + (chance() - 0.5) * 0.5, 0, chance() * 6);
+          this.lay(m, color);
+          it.t = it.life;
+        }
+      });
+    }
+    const middle = [base[0], base[1], base[2] + h * 0.5];
+    for (let i = 0; i < (wet ? 9 : 4); i++) this.sprite(wet ? this.drinkMats[look] : this.chipMats.plaster, middle, wet ? 1.6 : 1, 0.4 + Math.random() * 0.2, [dirQ[0] * 60 + (Math.random() - 0.5) * 100, dirQ[1] * 60 + (Math.random() - 0.5) * 100, Math.random() * 100], 520);
+    if (wet) this.sprite(this.drinkMats[look], middle, 5, 0.22, null, 0, 2);
+  }
+
+  lay(piece, color) {
+    piece.updateMatrix();
+    this.rubble.setMatrixAt(this.nextPiece, piece.matrix);
+    this.rubble.setColorAt(this.nextPiece, color);
+    this.rubble.instanceMatrix.needsUpdate = this.rubble.instanceColor.needsUpdate = true;
+    this.nextPiece = (this.nextPiece + 1) % MOST_PIECES;
+    this.rubble.count = Math.max(this.rubble.count, this.nextPiece || MOST_PIECES);
   }
 
   grenadeBlast(at) {
@@ -179,7 +253,13 @@ export class Effects {
     this.add(light, 0.8, (it) => { light.intensity = 6 * (1 - it.t / it.life); });
   }
 
+  // How many marks of bullets and stains of blood there are.
+  get marked() { return this.decals.length + this.marks.count; }
+
   clearDecals() {
+    this.marks.clear();
+    this.rubble.count = 0;
+    this.nextPiece = 0;
     for (const d of this.decals) d.removeFromParent();
     this.decals = [];
   }

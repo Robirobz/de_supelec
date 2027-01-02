@@ -11,10 +11,21 @@ const TAP_MS = 250, TAP_PX = 10;
 
 export function noDefault(e) { if (e.cancelable) e.preventDefault(); }
 
+// For a button that shows while one walks: phones make no click as long as the other thumb holds the stick.
+export function onTap(button, f) {
+  button.addEventListener('touchend', (e) => {
+    noDefault(e); // or the click would come too, when there is one
+    const { clientX, clientY } = e.changedTouches[0];
+    if (button.contains(document.elementFromPoint(clientX, clientY))) f();
+  }, { passive: false });
+  button.addEventListener('click', f);
+}
+
 export class TouchControls {
   // onLook(dx, dy, pxPerMs); onPress(name); onRelease(name, heldMs); onTap(): short touch on the look area
-  constructor({ onLook, onPress, onRelease, onTap }) {
-    this.cb = { onLook, onPress, onRelease, onTap };
+  // watching(): somebody else is followed, there is nothing to walk with: the whole screen looks and taps, however slowly
+  constructor({ onLook, onPress, onRelease, onTap, watching = () => false }) {
+    this.cb = { onLook, onPress, onRelease, onTap, watching };
     this.zones = document.getElementById('touchZones');
     this.pad = document.getElementById('touchPad');
     this.stick = document.getElementById('tStick');
@@ -27,6 +38,7 @@ export class TouchControls {
     this.clicks = 0; // buttons pressed since the last command: a tap shorter than a tick still counts
     this.sector = -1;
     this.moveBits = 0;
+    this.next = 0; this.places = []; // boxes()
 
     for (const root of [this.zones, this.pad]) {
       root.addEventListener('pointerdown', (e) => this.down(e));
@@ -43,17 +55,11 @@ export class TouchControls {
     e.preventDefault();
     const el = e.target.closest('[data-t]');
     if (!el) return;
-    let role = el.dataset.t;
-    if (role === 'move' && this.held('move')) role = 'look'; // second finger on the left half
-    const f = { role, el, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, t0: e.timeStamp, speed: 0, moved: false };
+    const role = el.dataset.t, watching = this.cb.watching(), zone = el.classList.contains('tzone');
+    const f = { role, watching, el, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, t0: e.timeStamp, speed: 0, moved: false };
+    if (zone) this.land(f, el);
     this.fingers.set(e.pointerId, f);
-    if (role === 'move') {
-      f.cx = f.x; f.cy = f.y;
-      this.stick.classList.add('on');
-      this.drawStick(f);
-      return;
-    }
-    if (role === 'look') return;
+    if (zone) return;
     el.classList.add('down');
     if (role === 'duck') this.setDuck(!this.ducked);
     if (role === 'sprint') { this.setSprint(!this.sprint); if (this.sprint) this.setDuck(false); }
@@ -61,9 +67,30 @@ export class TouchControls {
     this.cb.onPress(role);
   }
 
+  // A finger with no button under it walks on the left half, and looks around on the right one.
+  land(f, zone) {
+    f.el = zone;
+    f.role = f.watching || this.held('move') ? 'look' : zone.dataset.t; // or a second finger on the left half
+    if (f.role !== 'move') return;
+    f.cx = f.x; f.cy = f.y;
+    this.stick.classList.add('on');
+    this.drawStick(f);
+  }
+
   move(e) {
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
+    // a thumb that comes down on the small map and slides did not want the plan (radar.js): it does what it would do beside it
+    if (f.role === 'map' && Math.hypot(e.clientX - f.x0, e.clientY - f.y0) >= TAP_PX) {
+      f.el.classList.remove('down');
+      f.moved = true;
+      this.land(f, document.elementsFromPoint(f.x0, f.y0).find((el) => el.classList.contains('tzone')));
+    }
+    // a thumb that waited on the left for the next round walks from where it is
+    if (f.role === 'look' && f.watching && f.el.dataset.t === 'move' && !this.cb.watching() && !this.held('move')) {
+      f.role = 'move'; f.cx = f.x; f.cy = f.y;
+      this.stick.classList.add('on');
+    }
     if (f.role === 'move') {
       f.x = e.clientX; f.y = e.clientY;
       // the base follows a thumb that slides past the rim, so reversing direction is immediate
@@ -91,7 +118,11 @@ export class TouchControls {
     this.fingers.delete(e.pointerId);
     const ms = e.timeStamp - f.t0;
     if (f.role === 'move') this.resetStick();
-    else if (f.role === 'look') { if (!cancelled && !f.moved && ms < TAP_MS) this.cb.onTap(); }
+    else if (f.role === 'look') {
+      if (cancelled || f.moved || !(ms < TAP_MS || f.watching && this.cb.watching())) return;
+      for (const other of this.fingers.values()) if (other.role === 'look') other.moved = true; // two fingers at once are one touch; not the one on a button, whose view would jump
+      this.cb.onTap();
+    }
     else {
       f.el.classList.remove('down');
       this.cb.onRelease(f.role, cancelled ? Infinity : ms);
@@ -155,6 +186,15 @@ export class TouchControls {
   }
 
   show(role, on) { this.el[role].classList.toggle('hidden', !on); }
+
+  // Where the buttons and the stick are on the screen, for what is drawn around them. Measured four times a second at most
+  boxes(now) {
+    if (now >= this.next) {
+      this.next = now + 250;
+      this.places = [this.stick, ...Object.values(this.el)].map((el) => el.getBoundingClientRect()).filter((b) => b.width);
+    }
+    return this.places;
+  }
 
   icon(role, id) {
     const u = this.el[role].querySelector('use');

@@ -1,6 +1,10 @@
 // Procedural stand-ins for the map's WAD textures (the original .wad files are not available).
 // Every texture tiles seamlessly and keeps the aspect ratio declared in the BSP.
 
+import { drawBoard } from './boards.js';
+import { drawSafetySlide } from './safety.js';
+import { drawPizza } from './pizza-top.js';
+
 function hash(seed) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -365,6 +369,15 @@ G.ladder = (ctx, w, h, rails = '#7d7f7a', rungs = '#8f918b') => {
   ctx.fillRect(0, h * 0.43 + rh - 1, w, 1);
 };
 
+// White guard rail, its bars upright: 32 wide, 38 high in the game.
+G.guardRail = (ctx, w, h) => {
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#e6e1d6';
+  for (let i = 0; i < 6; i++) ctx.fillRect((i / 6) * w, 0, w * 0.045, h);
+  ctx.fillRect(0, h * 0.07, w * 0.09, h);
+  for (const y of [0, 0.88]) ctx.fillRect(0, h * y, w, h * (y ? 0.03 : 0.05));
+};
+
 G.steelGrate = (ctx, w, h) => {
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#5b605c';
@@ -477,36 +490,6 @@ G.mirror = (ctx, w, h) => {
   ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = 'rgba(60,68,70,0.5)'; // joints between the panes
   for (const x of [1 / 3, 2 / 3]) ctx.fillRect(w * x - w * 0.001, 0, w * 0.002, h);
-};
-// Green chalkboard, two sliding panels, wiped and written over.
-G.chalkboard = (ctx, w, h, seed) => {
-  const r = rng(seed);
-  noiseFill(ctx, w, h, hex('#23423a'), 0.12, seed, 3, 4);
-  ctx.globalAlpha = 0.06; ctx.fillStyle = '#fff';
-  for (let i = 0; i < 14; i++) { ctx.save(); ctx.translate(r() * w, r() * h); ctx.rotate(r() * 0.6 - 0.3); ctx.fillRect(-w * 0.12, 0, w * 0.24, h * 0.07); ctx.restore(); }
-  ctx.globalAlpha = 0.75; ctx.fillStyle = '#e8ece4';
-  const lines = ['rot E = - ∂B/∂t', 'div B = 0', 'rot H = j + ∂D/∂t', 'div D = ρ', 'S(f) = |H(f)|² · E(f)', 'x(t) = Σ aₖ e^(2iπkt/T)', 'P = 3 V I cos φ', 'Z = R + jLω + 1/jCω'];
-  const fs = h * 0.068;
-  ctx.font = `italic ${fs}px "Segoe Print", "Comic Sans MS", cursive`; ctx.textBaseline = 'top';
-  lines.forEach((l, i) => ctx.fillText(l, w * (0.04 + (i % 4 > 1 ? 0.24 : 0) + (i > 3 ? 0.48 : 0)) + r() * w * 0.02, h * (i % 2 ? 0.62 : 0.14) + r() * h * 0.08));
-  ctx.globalAlpha = 1; ctx.fillStyle = '#b9b7ae';
-  ctx.fillRect(0, 0, w, h * 0.02); ctx.fillRect(0, h * 0.98, w, h * 0.02); ctx.fillRect(0, h * 0.49, w, h * 0.02); ctx.fillRect(w * 0.497, 0, w * 0.006, h);
-};
-// Projection screen of the Janet lecture theatre, with a slide in the middle (invented content).
-G.slide = (ctx, w, h) => {
-  ctx.fillStyle = '#8f8a80'; ctx.fillRect(0, 0, w, h);
-  const x = w * 0.2, sw = w * 0.6;
-  ctx.fillStyle = '#eef2fb'; ctx.fillRect(x, h * 0.04, sw, h * 0.92);
-  ctx.fillStyle = '#2b4a94'; ctx.font = `600 ${h * 0.1}px "Segoe UI", Arial, sans-serif`; ctx.textBaseline = 'middle';
-  ctx.fillText('Filtrage numérique : rappels', x + sw * 0.04, h * 0.15);
-  ctx.fillRect(x + sw * 0.04, h * 0.23, sw * 0.92, h * 0.01);
-  ctx.fillStyle = '#33383f'; ctx.font = `${h * 0.062}px "Segoe UI", Arial, sans-serif`;
-  ['• Un filtre est stable si ses pôles sont dans', '   le cercle unité', '• Réponse finie : toujours stable,', '   phase linéaire possible', '• Réponse infinie : moins de calculs', '• Travaux dirigés : jeudi, salle C2'].forEach((l, i) => ctx.fillText(l, x + sw * 0.05, h * (0.34 + i * 0.1)));
-  const gx = x + sw * 0.62, gy = h * 0.82, gw = sw * 0.32, gh = h * 0.46;
-  ctx.strokeStyle = '#33383f'; ctx.lineWidth = h * 0.008; ctx.beginPath(); ctx.moveTo(gx, gy - gh); ctx.lineTo(gx, gy); ctx.lineTo(gx + gw, gy); ctx.stroke();
-  ctx.strokeStyle = '#c4402c'; ctx.lineWidth = h * 0.012; ctx.beginPath();
-  for (let i = 0; i <= 80; i++) { const f = i / 80, g = f < 0.4 ? 0.9 + Math.sin(f * 40) * 0.03 : 0.9 / (1 + ((f - 0.4) * 9) ** 4) + Math.abs(Math.sin(f * 30)) * 0.05; ctx[i ? 'lineTo' : 'moveTo'](gx + f * gw, gy - g * gh); }
-  ctx.stroke();
 };
 // Rooms of the student clubs: their banners and what hung in their corridor, redrawn.
 const letters = (c, text, x, y, size, color, font = '900 SIZEpx Georgia, serif') => { c.fillStyle = color; c.font = font.replace('SIZE', size); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, x, y); c.textAlign = 'left'; };
@@ -685,26 +668,6 @@ G.darkTiles = (ctx, w, h, seed) => {
     ctx.fillRect((i % n) * t + t * 0.03, Math.floor(i / n) * t + t * 0.03, t * 0.94, t * 0.94);
   }
 };
-// A pizza seen from above: frozen (pale, frosted) or cooked.
-export function drawPizza(ctx, x, y, R, cooked) {
-  const r = rng(7), disc = (px, py, pr, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill(); };
-  disc(x, y, R, cooked ? '#b8712f' : '#e6dcc6');
-  disc(x, y, R * 0.94, cooked ? '#d4934a' : '#efe7d6');
-  disc(x, y, R * 0.82, cooked ? '#b8361c' : '#cf8f80');
-  for (let i = 0; i < 46; i++) {
-    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * R * 0.72;
-    disc(x + Math.cos(a) * d, y + Math.sin(a) * d, R * (0.06 + r() * 0.1), cooked ? ['#eebb4e', '#f3cd6b', '#dc9a3a'][i % 3] : ['#f0eada', '#e9e2cf', '#f6f2e8'][i % 3]);
-  }
-  for (let i = 0; i < 9; i++) {
-    const a = i * 2.4, d = R * (0.18 + 0.055 * i);
-    disc(x + Math.cos(a) * d, y + Math.sin(a) * d, R * 0.1, cooked ? '#8e2417' : '#c98c84');
-    disc(x + Math.cos(a + 1) * d, y + Math.sin(a + 1) * d, R * 0.045, cooked ? '#2b2a22' : '#7c7f78');
-  }
-  if (cooked) return;
-  ctx.globalAlpha = 0.5;
-  for (let i = 0; i < 90; i++) { const a = r() * Math.PI * 2, d = Math.sqrt(r()) * R * 0.92; disc(x + Math.cos(a) * d, y + Math.sin(a) * d, R * 0.025, '#ffffff'); }
-  ctx.globalAlpha = 1;
-}
 G.signRU = (ctx, w, h) => {
   signBase(ctx, w, h, '#f1efe8', '#c0392b');
   text(ctx, 'RU', w * 0.5, h * 0.42, h * 0.5, '#c0392b');
@@ -813,12 +776,6 @@ G.corkBoard = (ctx, w, h, seed) => {
 G.blankBoard = (ctx, w, h, seed) => {
   noiseFill(ctx, w, h, hex('#eeebe2'), 0.03, seed, 4, 3);
   frame(ctx, w, h, Math.max(2, h * 0.03), '#bdb9ae');
-};
-
-G.signClub = (ctx, w, h) => {
-  signBase(ctx, w, h, '#3d6b35', '#e8e2c8');
-  text(ctx, 'CLUB', w * 0.5, h * 0.32, h * 0.22, '#f3ecd0');
-  text(ctx, 'NAIN', w * 0.5, h * 0.66, h * 0.3, '#f3ecd0');
 };
 
 G.signScore = (ctx, w, h) => {
@@ -952,22 +909,24 @@ G.vending = (ctx, w, h, seed, kind) => {
 // ---- outdoors ----
 
 // Two storeys' worth of the school's front: a strip of dark windows under a band of white concrete.
-G.facade = (ctx, w, h, seed) => {
+G.facade = (ctx, w, h, seed, windows = true) => {
   noiseFill(ctx, w, h, hex('#e9e5da'), 0.07, seed, 4, 4);
   const y = h * 0.44, r = rng(seed);
-  const g = ctx.createLinearGradient(0, 0, 0, y);
-  g.addColorStop(0, '#12161a'); g.addColorStop(0.25, '#20272d'); g.addColorStop(1, '#3a464e');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, w, y);
-  for (let i = 0; i < 4; i++) { // each pane has its own reflection, some have a blind
-    const x = (i * w) / 4;
-    ctx.fillStyle = `rgba(150,175,190,${0.05 + r() * 0.16})`;
-    ctx.fillRect(x, y * (0.3 + r() * 0.3), w / 4, y);
-    if (i === 2) { ctx.fillStyle = 'rgba(205,200,186,0.5)'; ctx.fillRect(x, 0, w / 4, y * 0.42); }
-    ctx.fillStyle = '#2a2c2c'; ctx.fillRect(x - w * 0.008, 0, w * 0.016, y);
+  if (windows) {
+    const g = ctx.createLinearGradient(0, 0, 0, y);
+    g.addColorStop(0, '#12161a'); g.addColorStop(0.25, '#20272d'); g.addColorStop(1, '#3a464e');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, y);
+    for (let i = 0; i < 4; i++) { // each pane has its own reflection, some have a blind
+      const x = (i * w) / 4;
+      ctx.fillStyle = `rgba(150,175,190,${0.05 + r() * 0.16})`;
+      ctx.fillRect(x, y * (0.3 + r() * 0.3), w / 4, y);
+      if (i === 2) { ctx.fillStyle = 'rgba(205,200,186,0.5)'; ctx.fillRect(x, 0, w / 4, y * 0.42); }
+      ctx.fillStyle = '#2a2c2c'; ctx.fillRect(x - w * 0.008, 0, w * 0.016, y);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, w, h * 0.025);
+    ctx.fillStyle = '#8f8c84'; ctx.fillRect(0, y - h * 0.012, w, h * 0.018); // sill
   }
-  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, w, h * 0.025);
-  ctx.fillStyle = '#8f8c84'; ctx.fillRect(0, y - h * 0.012, w, h * 0.018); // sill
-  for (let i = 0; i <= 2; i++) { ctx.fillStyle = 'rgba(70,66,58,0.35)'; ctx.fillRect((i * w) / 2 - 1, y, 2, h - y); }
+  for (let i = 0; i <= 2; i++) { ctx.fillStyle = 'rgba(70,66,58,0.35)'; ctx.fillRect((i * w) / 2 - 1, windows ? y : 0, 2, windows ? h - y : h); }
   for (let i = 0; i < 26; i++) { // rain marks
     const l = (0.1 + r() * 0.4) * (h - y);
     const m = ctx.createLinearGradient(0, y, 0, y + l);
@@ -1057,21 +1016,6 @@ G.leaves = (ctx, w, h, seed, base) => {
     for (const dx of [0, x < s * 2 ? w : -w]) { ctx.beginPath(); ctx.ellipse(x + dx, y, s, s * 0.5, a, 0, Math.PI * 2); ctx.fill(); }
   }
 };
-// Edge of the woods against the sky: rounded crowns of uneven height, darker at the foot.
-G.treeline = (ctx, w, h, seed) => {
-  const r = rng(seed);
-  for (let row = 0; row < 3; row++) for (let i = 0; i < 26; i++) {
-    const x = ((i + r() * 0.8) / 26) * w, R = w * (0.022 + r() * 0.022), top = h * (0.06 + row * 0.17 + r() * 0.26);
-    const base = [70 + r() * 22, 92 + r() * 22, 40 + r() * 14];
-    for (let y = top; y < h; y += R * 0.35) for (let k = 0; k < 7; k++) {
-      const s = R * Math.min(1, 0.35 + (y - top) / (R * 2.4)), a = r() * Math.PI * 2, d = Math.sqrt(r()) * s, light = (1.05 - 0.75 * (y / h)) * (0.7 + r() * 0.5) * (0.75 + row * 0.12);
-      ctx.fillStyle = css(shade(base, light));
-      const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d * 0.7, q = R * (0.1 + r() * 0.12);
-      for (const dx of [0, w, -w]) if (px + dx > -q && px + dx < w + q) { ctx.beginPath(); ctx.arc(px + dx, py, q, 0, Math.PI * 2); ctx.fill(); }
-    }
-  }
-  ctx.fillStyle = '#1c2614'; ctx.fillRect(0, h * 0.8, w, h * 0.2);
-};
 G.bark = (ctx, w, h, seed) => {
   noiseFill(ctx, w, h, hex('#6d5d4b'), 0.4, seed, 4, 4);
   const r = rng(seed);
@@ -1120,13 +1064,145 @@ G.logoFlag = (ctx, w, h) => {
   ctx.fillStyle = '#01478d'; ctx.fillRect(0, 0, w, h);
   ctx.save(); ctx.translate(w * 0.04, h * 0.02); drawSupelecLogo(ctx, 0, 0, w * 0.92, 'rgba(0,0,0,0)'); ctx.restore();
 };
-// Large letters of the school's name on the canopy.
-G.schoolName = (ctx, w, h, seed) => {
-  noiseFill(ctx, w, h, hex('#e9e5da'), 0.06, seed, 4, 3);
-  text(ctx, 'SUPÉLEC', w / 2, h * 0.54, h * 0.72, '#91102d', { weight: '700', font: 'Arial, Helvetica, sans-serif' });
+// Large letters of the school's name on the canopy: a dark red, or the sun makes them pink.
+G.schoolName = (ctx, w, h, seed, ground = '#e9e5da') => {
+  noiseFill(ctx, w, h, hex(ground), 0.06, seed, 4, 3);
+  text(ctx, 'SUPÉLEC', w / 2, h * 0.54, h * 0.72, '#660a1e', { weight: '700', font: 'Arial, Helvetica, sans-serif' });
+};
+
+// The name of the school at the entrance of a site, pale letters on a brown band.
+G.entranceName = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#4b3932'), 0.08, seed, 6, 3);
+  ctx.letterSpacing = `${w * 0.0042}px`; // what does not know it writes them closer
+  text(ctx, 'ECOLE SUPERIEURE D’ELECTRICITE', w / 2, h * 0.54, h * 0.62, '#e4dfd4', { weight: '500', font: 'Arial, Helvetica, sans-serif' });
+  ctx.letterSpacing = '0px';
+};
+
+// « La poly », the party hall: beige and pinkish tiles, one row in four paler, with the marks of many evenings.
+G.partyTiles = (ctx, w, h, seed) => {
+  const r = rng(seed), n = 6, s = w / n, joint = Math.max(1, w / 220);
+  noiseFill(ctx, w, h, hex('#a9998a'), 0.1, seed, 6, 3);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const [R, V, B] = hex(j === 1 ? '#d3bfa8' : r() < 0.5 ? '#c5a08c' : '#bf9883'), k = 0.95 + r() * 0.09;
+    ctx.fillStyle = `rgb(${R * k | 0},${V * k | 0},${B * k | 0})`;
+    ctx.fillRect(i * s + joint / 2, j * s + joint / 2, s - joint, s - joint);
+  }
+  ctx.globalAlpha = 0.12;
+  for (let i = 0; i < 26; i++) { ctx.fillStyle = r() < 0.7 ? '#4a372c' : '#f1e6d6'; ctx.beginPath(); ctx.ellipse(r() * w, r() * h, w * (0.004 + r() * 0.02), w * (0.003 + r() * 0.012), r() * 3, 0, 7); ctx.fill(); }
+  ctx.globalAlpha = 1;
+};
+// The foot of its walls: two brown rows of tiles, a paler one between them.
+G.tiledBase = (ctx, w, h, seed) => {
+  const r = rng(seed), n = 5, s = w / n, joint = Math.max(1, h / 60);
+  noiseFill(ctx, w, h, hex('#8d7a6c'), 0.08, seed, 6, 3);
+  for (const [y, z, c] of [[0, 0.32, '#8b6351'], [0.32, 0.64, '#bda895'], [0.64, 1, '#845d4c']]) for (let i = 0; i < n; i++) {
+    const [R, V, B] = hex(c), k = 0.95 + r() * 0.09;
+    ctx.fillStyle = `rgb(${R * k | 0},${V * k | 0},${B * k | 0})`;
+    ctx.fillRect(i * s + joint / 2, y * h + joint / 2, s - joint, (z - y) * h - joint);
+  }
+};
+// Grey steel leaf with a small square porthole.
+G.portholeDoor = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#7c7f83'), 0.05, seed, 3, 3);
+  const g = ctx.createLinearGradient(0, 0, 0, h); g.addColorStop(0, 'rgba(255,255,255,0.07)'); g.addColorStop(1, 'rgba(0,0,0,0.16)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+  scratches(ctx, w, h, 14, seed, 0.06);
+  const s = w * 0.32, x = (w - s) / 2, y = h * 0.22;
+  ctx.fillStyle = '#4b4e52'; ctx.fillRect(x - s * 0.14, y - s * 0.14, s * 1.28, s * 1.28);
+  ctx.fillStyle = '#a7abae'; ctx.fillRect(x - s * 0.1, y - s * 0.1, s * 1.2, s * 1.2);
+  const p = ctx.createLinearGradient(x, y, x + s, y + s); p.addColorStop(0, '#2b3338'); p.addColorStop(0.5, '#4a565c'); p.addColorStop(1, '#1c2125');
+  ctx.fillStyle = p; ctx.fillRect(x, y, s, s);
+};
+
+// What the coopé sells, in chalk on a slate. Nothing that exists.
+G.barPrices = (ctx, w, h, seed) => {
+  noiseFill(ctx, w, h, hex('#23272a'), 0.12, seed, 5, 4);
+  const chalk = 'Segoe Print, Comic Sans MS, Chalkboard, cursive', line = (l, x, y, size, color, align = 'left') => text(ctx, l, w * x, h * y, h * size, color, { weight: '600', font: chalk, align });
+  line('LA COOPÉ', 0.5, 0.11, 0.12, '#f2efe6', 'center');
+  [['Blonde du Plateau', '1,20'], ['Ambrée de l’Yvette', '1,30'], ['Brune du Partiel', '1,50'], ['Cidre de la Lune', '1,20'], ['Sirop, dix parfums', '0,40'], ['Café du matin', '0,30']].forEach(([a, b], i) => { line(a, 0.06, 0.27 + i * 0.1, 0.075, i % 2 ? '#dfe7ec' : '#f2efe6'); line(b, 0.94, 0.27 + i * 0.1, 0.075, '#f0d889', 'right'); });
+  line('La maison ne fait pas crédit,', 0.5, 0.875, 0.058, '#e6a9a0', 'center'); line('sauf au trésorier.', 0.5, 0.945, 0.058, '#e6a9a0', 'center');
+  ctx.strokeStyle = 'rgba(242,239,230,0.6)'; ctx.lineWidth = Math.max(1, h * 0.008); ctx.beginPath(); ctx.moveTo(w * 0.22, h * 0.19); ctx.quadraticCurveTo(w * 0.5, h * 0.17, w * 0.78, h * 0.195); ctx.stroke();
+  frame(ctx, w, h, h * 0.03, '#6b4526');
+};
+
+// The campus of Rennes: smooth white panels, dark glass, brown metal, and what is under one's feet there.
+const RENNES = {
+  ren_white(c, w, h, s) { noiseFill(c, w, h, hex('#e9e9e5'), 0.05, s, 4, 4); c.fillStyle = 'rgba(70,72,74,0.5)'; c.fillRect(0, 0, Math.max(1, w / 144), h); },
+  ren_glass(c, w, h) {
+    const g = c.createLinearGradient(0, 0, w, 0); g.addColorStop(0, '#20262b'); g.addColorStop(0.5, '#2b343b'); g.addColorStop(1, '#1f252a');
+    c.fillStyle = g; c.fillRect(0, 0, w, h); c.fillStyle = '#2a221e'; c.fillRect(0, 0, (w * 4) / 72, h);
+  },
+  ren_tile(c, w, h, s) {
+    noiseFill(c, w, h, hex('#e4e8ea'), 0.05, s, 4, 3); c.fillStyle = '#2f62a8'; c.fillRect(0, (h * 46) / 128, w, (h * 7) / 128);
+    c.fillStyle = 'rgba(120,128,134,0.7)'; const d = w / 8, e = Math.max(1, w / 128);
+    for (let x = 0; x < w; x += d) c.fillRect(x, 0, e, h); for (let y = 0; y < h; y += d) c.fillRect(0, y, w, e);
+  },
+  ren_soffit(c, w, h, s) { noiseFill(c, w, h, hex('#85766a'), 0.1, s, 4, 4); for (let y = 0; y < h; y += h / 8) { c.fillStyle = 'rgba(40,33,28,0.75)'; c.fillRect(0, y, w, h / 40); } },
+  ren_pave(c, w, h, s) {
+    noiseFill(c, w, h, hex('#b3ab9b'), 0.22, s, 6, 5); const r = rng(s), rows = 4, tall = h / rows, e = Math.max(1, w / 110);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < 2; i++) {
+      const x = (i * w) / 2 + (j % 2 ? w / 4 : 0), y = j * tall; c.fillStyle = `rgba(${r() < 0.5 ? '40,36,30' : '255,250,238'},${(r() * 0.14).toFixed(3)})`;
+      for (const k of [0, -w]) { c.fillRect(x + k, y, w / 2, tall); } c.fillStyle = 'rgba(62,58,48,0.75)'; c.fillRect(x, y, e, tall); c.fillRect(0, y, w, e);
+    }
+  },
+  ren_schist(c, w, h, s) { noiseFill(c, w, h, hex('#6b4a45'), 0.55, s, 5, 5, hex('#8a6d62')); },
+  ren_carpet(c, w, h, s) {
+    noiseFill(c, w, h, hex('#4a4b4e'), 0.14, s, 16, 3); const r = rng(s), long = w / 4, thin = h / 16;
+    for (let j = 0; j < 16; j++) for (let i = 0; i < 4; i++) { const k = r(); if (k > 0.24) continue; c.globalAlpha = 0.85; c.fillStyle = k < 0.09 ? '#c9632a' : k < 0.14 ? '#96292b' : '#35363a'; c.fillRect(i * long, j * thin, long, thin); }
+    c.globalAlpha = 1;
+  },
+};
+
+// Another school by a lake, from the same architects' years: bands of brown windows, a gym floor with every game drawn on it, slotted wood.
+const LAKESIDE = {
+  // eight panes in dark brown frames, a transom under the top; one has its blind half down, another a little
+  panes_dark(c, w, h) {
+    const n = 8, a = w / n, e = w / 144; c.fillStyle = '#241c17'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < n; i++) {
+      const g = c.createLinearGradient(i * a, 0, (i + 1) * a, h); g.addColorStop(0, i % 3 ? '#35414a' : '#3d4851'); g.addColorStop(0.5, '#2a333a'); g.addColorStop(1, i % 2 ? '#1f272d' : '#252e35');
+      for (const [y, tall] of [[e, h * 0.2], [h * 0.2 + 2 * e, h * 0.8 - 3 * e]]) { c.fillStyle = g; c.fillRect(i * a + e / 2, y, a - e, tall); }
+      const blind = [0, 0, 0.34, 0, 0, 0, 0.12, 0][i]; c.fillStyle = 'rgba(178,176,166,0.5)'; if (blind) c.fillRect(i * a + e / 2, h * 0.2 + 2 * e, a - e, h * blind);
+    }
+  },
+  // handball 40 x 20 m in yellow, basket in white and black across and along it, volleyball in red: one picture for the whole floor
+  court_hall(c, w, h, s) {
+    noiseFill(c, w, h, hex('#7498bb'), 0.07, s, 10, 4);
+    const m = h / 40, x0 = w / 2, y0 = h / 2, X = (x) => x0 + x * m, Y = (y) => y0 + y * m, thick = m * 0.07;
+    const line = (color, ...p) => { c.strokeStyle = color; c.lineWidth = thick; c.beginPath(); p.forEach(([x, y], i) => (i ? c.lineTo(X(x), Y(y)) : c.moveTo(X(x), Y(y)))); c.stroke(); };
+    const box = (color, a, b, d, e) => line(color, [a, b], [d, b], [d, e], [a, e], [a, b], [d, b]);
+    const ring = (color, x, y, k, from = 0, to = Math.PI * 2) => { c.strokeStyle = color; c.lineWidth = thick; c.beginPath(); c.arc(X(x), Y(y), k * m, from, to); c.stroke(); };
+    const yellow = '#e6c33a', red = '#b8402f', white = '#eceae0', black = '#23262a', W = 8.9, L = 19.5;
+    for (const y of [-12.2, 0, 12.2]) { box(red, -W + 0.3, y - 4.5, W - 0.3, y + 4.5); line(red, [0, y - 4.5], [0, y + 4.5]); line(red, [-3, y - 4.5], [-3, y + 4.5]); line(red, [3, y - 4.5], [3, y + 4.5]); }
+    box(yellow, -W, -L, W, L); line(yellow, [-W, 0], [W, 0]);
+    for (const k of [-1, 1]) {
+      const end = k * L; c.strokeStyle = yellow; c.lineWidth = thick; c.beginPath(); // the area of the goal: two quarters of a circle and a straight line
+      if (k < 0) { c.arc(X(-1.5), Y(end), 6 * m, Math.PI, Math.PI / 2, true); c.arc(X(1.5), Y(end), 6 * m, Math.PI / 2, 0, true); } else { c.arc(X(-1.5), Y(end), 6 * m, Math.PI, Math.PI * 1.5); c.arc(X(1.5), Y(end), 6 * m, Math.PI * 1.5, 0); } c.stroke();
+      c.setLineDash([m * 0.3, m * 0.3]); line(yellow, [-5, end - k * 8.6], [5, end - k * 8.6]); c.setLineDash([]); line(yellow, [-0.5, end - k * 7], [0.5, end - k * 7]);
+    }
+    for (const y of [-9.15, 9.15]) { // two basketball courts across
+      box(white, -W + 0.1, y - 6.6, W - 0.1, y + 6.6); line(white, [0, y - 6.6], [0, y + 6.6]); ring(white, 0, y, 1.8);
+      for (const k of [-1, 1]) { const a = k * (W - 0.1); box(black, a, y - 2.45, a - k * 5.8, y + 2.45); ring(black, a - k * 5.8, y, 1.8); }
+    }
+  },
+  // a board of pale wood: rows of short slots in its upper two thirds, small holes under
+  panel_slots(c, w, h, s) {
+    G.wood(c, w, h, s, hex('#c9a25c'), 1, true); c.fillStyle = 'rgba(58,38,18,0.8)';
+    for (let j = 0; j < 30; j++) for (let i = 0; i < 5; i++) if (j % 10 !== 9) c.fillRect(w * (0.13 + i * 0.155), h * (0.05 + j * 0.0205), w * 0.1, Math.max(1, h * 0.006));
+    c.fillStyle = 'rgba(58,38,18,0.55)'; for (let j = 0; j < 12; j++) for (let i = 0; i < 20; i++) c.fillRect(w * (0.1 + i * 0.042), h * (0.72 + j * 0.02), Math.max(1, w / 130), Math.max(1, w / 130));
+    c.fillStyle = 'rgba(70,44,22,0.7)'; c.fillRect(0, h * 0.68, w, Math.max(1, h / 150));
+  },
+  // a plain flush door, painted, with its lock plate and handle
+  door_red(c, w, h, s) {
+    noiseFill(c, w, h, hex('#64211d'), 0.08, s, 6, 3); frame(c, w, h, Math.max(1, w * 0.02), 'rgba(0,0,0,0.45)');
+    c.fillStyle = '#b9b7ae'; c.fillRect(w * 0.86, h * 0.47, w * 0.06, h * 0.09); c.fillRect(w * 0.74, h * 0.495, w * 0.16, Math.max(1, h * 0.012)); c.fillRect(w * 0.06, h * 0.93, w * 0.88, h * 0.05);
+  },
+  hedge_red: (c, w, h, s) => G.leaves(c, w, h, s, hex('#7a3038')),
+  lake(c, w, h, s) { noiseFill(c, w, h, hex('#4c6470'), 0.2, s, 9, 5, hex('#6d8894')); },
+  gravel_washed(c, w, h, s) { noiseFill(c, w, h, hex('#857c70'), 0.3, s, 34, 3, hex('#a89e8e')); c.fillStyle = 'rgba(225,222,212,0.85)'; const e = Math.max(1, w / 60); c.fillRect(0, 0, w, e); c.fillRect(0, 0, e, h); },
 };
 
 const MAP = {
+  ...RENNES, ...LAKESIDE,
   fifties_wall03: (c, w, h, s) => G.creamWall(c, w, h, s),
   tnnl_crt1b: (c, w, h, s) => G.floorTiles(c, w, h, s, hex('#8e8b84')),
   core_urban_027: (c, w, h, s) => G.ceilingTiles(c, w, h, s),
@@ -1141,6 +1217,18 @@ const MAP = {
   murrouge: (c, w, h, s) => G.paintedWall(c, w, h, s, hex('#b23a32')),
   murorange: (c, w, h, s) => G.paintedWall(c, w, h, s, hex('#d9822b')),
   murvert: (c, w, h, s) => G.paintedWall(c, w, h, s, hex('#4f8a3c')),
+  ren_lino: (c, w, h, s) => G.floorTiles(c, w, h, s, hex('#4a4f56')),
+  lab_floor: (c, w, h, s) => G.floorTiles(c, w, h, s, hex('#3b424c')), // the dark blue lino of the electrical lab
+  lab_beam: (c, w, h, s) => G.solid(c, w, h, s, hex('#b0713a')),
+  lab_rail: (c, w, h) => G.guardRail(c, w, h),
+  lab_green: (c, w, h, s) => G.paintedWall(c, w, h, s, hex('#1d8a55')),
+  poly_floor: (c, w, h, s) => G.partyTiles(c, w, h, s),
+  poly_base: (c, w, h, s) => G.tiledBase(c, w, h, s),
+  poly_door: (c, w, h, s) => G.portholeDoor(c, w, h, s),
+  coope_tarifs: (c, w, h, s) => G.barPrices(c, w, h, s),
+  poly_band: (c, w, h, s) => G.solid(c, w, h, s, hex('#a5402c')),
+  poly_grey: (c, w, h, s) => G.solid(c, w, h, s, hex('#7d8084')),
+  poly_ceiling: (c, w, h, s) => G.solid(c, w, h, s, hex('#c07a42')),
   murblanc: (c, w, h, s) => G.paintedWall(c, w, h, s, hex('#e6e3da')),
   lab1_comp3f: (c, w, h, s) => G.compLights(c, w, h, s),
   tnnl_flr1: (c, w, h, s) => G.metalFloor(c, w, h, s),
@@ -1174,10 +1262,9 @@ const MAP = {
   ...Object.fromEntries([['entrees', 'Entrées'], ['plats', 'Plats chauds'], ['garnitures', 'Garnitures'], ['desserts', 'Desserts'], ['plateaux', 'Dépose plateaux']].map(([id, name]) => [`sign_${id}`, (c, w, h) => G.plate(c, w, h, name)])),
   bib_books: (c, w, h, s) => G.books(c, w, h, s),
   bib_books2: (c, w, h, s) => G.books(c, w, h, s),
-  chalkboard: (c, w, h, s) => G.chalkboard(c, w, h, s),
   mirror: (c, w, h) => G.mirror(c, w, h),
   janet_seat: (c, w, h) => { c.fillStyle = '#2a2d33'; c.fillRect(0, 0, w, h); }, // the seats themselves: see interior.js
-  janet_screen: (c, w, h) => G.slide(c, w, h),
+  janet_screen: drawSafetySlide,
   sign_bib: (c, w, h) => G.plate(c, w, h, 'Bibliothèque'),
   sign_janet: (c, w, h) => G.plate(c, w, h, 'Amphi Janet'),
   sign_mesny: (c, w, h) => G.plate(c, w, h, 'Amphi Mesny'),
@@ -1198,6 +1285,7 @@ const MAP = {
   tableau_vert: (c, w, h, s) => G.greenBoard(c, w, h, s),
   pop_art: (c, w, h) => G.popArt(c, w, h),
   facade: (c, w, h, s) => G.facade(c, w, h, s),
+  facade_bare: (c, w, h, s) => G.facade(c, w, h, s, false), // where trim.js puts true windows: what it leaves out, as where a slope cuts the wall, is concrete
   roof_gravel: (c, w, h, s) => G.ground(c, w, h, s, hex('#a39a88')),
   roof_slate: (c, w, h, s) => G.ground(c, w, h, s, hex('#4c566a')),
   rez_white: (c, w, h, s) => noiseFill(c, w, h, hex('#ece8dd'), 0.08, s, 4, 4),
@@ -1218,7 +1306,6 @@ const MAP = {
   white_line: (c, w, h, s) => G.solid(c, w, h, s, hex('#e6e3da')),
   kerb: (c, w, h, s) => G.concrete(c, w, h, s, hex('#cfcabd')),
   hedge: (c, w, h, s) => G.leaves(c, w, h, s, hex('#6d8a3c')),
-  treeline: (c, w, h, s) => G.treeline(c, w, h, s),
   bark: (c, w, h, s) => G.bark(c, w, h, s),
   ...Object.fromEntries(Object.entries({ red: '#8e1f22', blue: '#27406e', grey: '#8d9296', white: '#e4e4e0', black: '#23262a' }).map(([n, k]) => [`car_${n}`, (c, w, h) => { c.fillStyle = k; c.fillRect(0, 0, w, h); }])),
   car_glass: (c, w, h) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#2c353b'); g.addColorStop(1, '#171b1f'); c.fillStyle = g; c.fillRect(0, 0, w, h); },
@@ -1231,6 +1318,8 @@ const MAP = {
   vitres_nord: (c, w, h, s) => G.northWindows(c, w, h, s),
   acrotere: (c, w, h, s) => G.stainedTop(c, w, h, s),
   sign_supelec: (c, w, h, s) => G.schoolName(c, w, h, s),
+  sign_entrance: (c, w, h, s) => G.entranceName(c, w, h, s),
+  sign_south: (c, w, h, s) => G.schoolName(c, w, h, s, '#c2bfb6'), // on the concrete of the showcase
   site_a: (c, w, h, s) => G.siteLetter(c, w, h, s, 'A'),
   site_b: (c, w, h, s) => G.siteLetter(c, w, h, s, 'B'),
   ru: (c, w, h) => G.signRU(c, w, h),
@@ -1240,7 +1329,6 @@ const MAP = {
   teamenjoy: (c, w, h, s) => G.corkBoard(c, w, h, s),
   bearingpoint: (c, w, h, s) => G.blankBoard(c, w, h, s),
   ...Object.fromEntries(['enjoy', 'enjoyblak', 'enjoymirror', 'enjoyblakmirror'].map((n) => [n, (c, w, h, s) => G.plaster(c, w, h, s, hex('#e6e0d2'))])),
-  clubnain: (c, w, h) => G.signClub(c, w, h),
   score: (c, w, h) => G.signScore(c, w, h),
   horloge: (c, w, h) => G.signClock(c, w, h),
   pano: (c, w, h) => G.signPano(c, w, h),
@@ -1279,7 +1367,8 @@ export function generateTexture(name, width, height) {
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   const seed = hash(name);
   const gen = MAP[base];
-  if (gen) gen(ctx, w, h, seed);
+  if (base === 'chalkboard' || base.startsWith('board_')) drawBoard(ctx, w, h, base, rng(seed));
+  else if (gen) gen(ctx, w, h, seed);
   else {
     // Unknown texture: deterministic neutral color with light noise.
     const r = rng(seed);

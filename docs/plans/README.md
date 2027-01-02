@@ -9,7 +9,7 @@ The old building of Supélec at Gif, called Breguet today. To check the map agai
 | `breguet2.svg` to `breguet4.svg` | upper floors | closed, only seen from outside |
 | `rooms.json` | number, type and position of each room, by file | `x`, `y` in units of the game |
 
-They come from [CentraleSupelec/maps](https://github.com/CentraleSupelec/maps) (MIT, see `LICENSE.md`). The SVG files are untouched; `rooms.json` is derived from its data. The halls of residence, the grounds and Metz or Rennes are not here.
+They come from [CentraleSupelec/maps](https://github.com/CentraleSupelec/maps) (MIT, see `LICENSE.md`). The SVG files are untouched; `rooms.json` is derived from its data. The halls of residence, the grounds and Metz are not here. Those of Rennes come from the same place and are not copied: the map (`maps/src/rennes.map`) follows its levels 1 and 2 to scale, see [the README](../../README.md#editing-the-map).
 
 ## What they are worth
 
@@ -35,6 +35,10 @@ v = 0.0079 x - 0.6278 y + 3580.7
 | BDS | F2-15 | | Amphi Boucherot | F2.07 |
 | BDA | F2-16 | | Bibliothèque | E2-14a |
 | CESAL | E2-06a | | Forum | E2-08b |
-| Salle de muscu | E1-27 | | | |
+| Salle de muscu | E1-27 | | La fosse | B1-57 |
+
+La fosse is the hall of the practical work in power electronics, two storeys high with a gallery around it. The offices around it stay shut.
+
+La poly, the party hall between the school and the halls of residence, is not on these plans: it is built from what a former student remembers and from photos of the time, which are not in the repository.
 
 Use around 2010 still unknown, so no plate: F2-11, the offices E2-09 to E2-13, and the rooms E2-07a, E2-07b and E2-08a.

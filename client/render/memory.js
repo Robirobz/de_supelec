@@ -25,6 +25,37 @@ export function send(renderer, geometries) {
   pixel.scene.clear();
 }
 
+// Prepares the shaders of what is in group, for the lights of scene, without drawing it: several at once, while the page does
+// something else. Tells when they are all ready. like: the target of the game: another format makes another shader.
+export function askFor(renderer, group, camera, like, scene = group) {
+  const before = renderer.getRenderTarget();
+  renderer.setRenderTarget(like);
+  const ready = renderer.compileAsync(group, camera, scene);
+  renderer.setRenderTarget(before);
+  return ready;
+}
+
+// Draws everything there is, seen or not, in a corner nobody looks at: a phone prepares each material the first time it is
+// drawn, and that would show as jolts along the way. like: the target of the game, for the same format. except: left out
+export function drawOnce(renderer, scene, camera, like, except) {
+  const target = new THREE.WebGLRenderTarget(16, 16, { type: like.texture.type, samples: like.samples, depthTexture: like.depthTexture && new THREE.DepthTexture(16, 16, like.depthTexture.type) });
+  const were = [];
+  scene.traverse((o) => { were.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+  except.visible = false;
+  const before = renderer.getRenderTarget();
+  renderer.setRenderTarget(target);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(before);
+  for (const [o, visible, culled] of were) { o.visible = visible; o.frustumCulled = culled; }
+  target.dispose();
+}
+
+// What draws a picture that will be sent once. The processor holds it: when the graphics card runs short, the browser empties
+// the canvases it keeps there, and the wall would stay black.
+export function paper(width, height) {
+  return Object.assign(document.createElement('canvas'), { width, height }).getContext('2d', { willReadFrequently: true });
+}
+
 // The canvas or the photo of a texture that will not change. With a renderer, sends it at once: a page that draws all its
 // pictures before it shows the first one needs room for all of them.
 export function pictureSentOnce(texture, renderer = null) {
@@ -32,7 +63,7 @@ export function pictureSentOnce(texture, renderer = null) {
     const { image } = texture;
     if (image instanceof ImageBitmap) image.close();
     else if (image instanceof HTMLCanvasElement) image.width = image.height = 0; // Safari counts canvases, and waits before it frees them
-    else texture.image = null;
+    else { texture.image = null; texture.mipmaps = []; }
   };
   if (renderer) renderer.initTexture(texture);
   return texture;
@@ -45,4 +76,25 @@ const bytes = (list, n, stride, of, scale) => {
 };
 // Unit vectors on four bytes instead of twelve; places in the lightmap, from 0 to 1, on four instead of eight.
 export const directions = (list) => new THREE.BufferAttribute(bytes(list, list.length / 3, 4, Int8Array, 127), 4, true);
+// Places in a picture that repeats: half as many bytes, exact to an eighth of a unit up to 256.
+export function repeats(list) {
+  const halves = new Uint16Array(list.length);
+  for (let i = 0; i < halves.length; i++) halves[i] = THREE.DataUtils.toHalfFloat(list[i]);
+  return new Halves(halves, 2);
+}
+// three.js decodes them in getX and getY only: whoever reads with getComponent (tools/scene/export.mjs) got the bits
+class Halves extends THREE.Float16BufferAttribute {
+  getComponent(i, k) { return THREE.DataUtils.fromHalfFloat(super.getComponent(i, k)); }
+}
 export const places = (list) => new THREE.BufferAttribute(bytes(list, list.length / 2, 2, Uint16Array, 65535), 2, true);
+
+// A list of numbers on four bytes each. An ordinary list takes eight, and as much again each time it grows.
+export class Numbers {
+  constructor(of = Float32Array) { this.list = new of(1024); this.length = 0; }
+  push(...values) {
+    if (this.length + values.length > this.list.length) { const more = new this.list.constructor(this.list.length * 2); more.set(this.list); this.list = more; }
+    for (const v of values) this.list[this.length++] = v;
+  }
+  // The list at its right size.
+  done() { return this.list.slice(0, this.length); }
+}

@@ -2,13 +2,17 @@
 #![allow(dead_code)]
 use serde_json::{Value, json};
 use server::link::Link;
+use server::questions::Book;
 use server::random;
 use server::room::{Phase, Player, Room};
+use server::town::{Lines, Town, town};
+use server::ways::Paths;
 use sim::collision::Map;
 use sim::constants::*;
 use sim::mapdata::parse_map;
 use sim::maps::{MAPS, map_named};
 use sim::math::V3;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex};
 
 static LOADED: LazyLock<Vec<Arc<Map>>> = LazyLock::new(|| {
@@ -16,9 +20,24 @@ static LOADED: LazyLock<Vec<Arc<Map>>> = LazyLock::new(|| {
     MAPS.iter().map(|m| Arc::new(Map::new(parse_map(&read(m.file)).unwrap()))).collect()
 });
 
+/// Who lives at Gif, and in Rennes.
+pub static GIF: LazyLock<&Town> = LazyLock::new(|| town("gif"));
+pub static RENNES: LazyLock<&Town> = LazyLock::new(|| town("rennes"));
+pub static LINES: LazyLock<&Lines> = LazyLock::new(|| &GIF.lines);
+/// What is asked at Gif.
+pub static BOOK: LazyLock<&Book> = LazyLock::new(|| &GIF.book);
+pub static PATHS: LazyLock<&Paths> = LazyLock::new(|| &GIF.paths);
+
 pub fn room(map: &str) -> Room {
+    drawn(map, random::secret())
+}
+/// The same people at the same places each time.
+pub fn seeded_room(map: &str, seed: u64) -> Room {
+    drawn(map, random::seeded(seed))
+}
+fn drawn(map: &str, random: random::Random) -> Room {
     let i = map_named(map).unwrap();
-    Room::new("TEST".into(), LOADED[i].clone(), MAPS[i].id, false, MAPS[i].stroll, random::secret())
+    Room::new("TEST".into(), LOADED[i].clone(), MAPS[i].id, false, MAPS[i].stroll, random)
 }
 
 /// A browser that keeps all it receives.
@@ -26,6 +45,8 @@ pub fn room(map: &str) -> Room {
 pub struct Ear {
     got: Arc<Mutex<Vec<String>>>,
     pub closed: Arc<Mutex<Option<u16>>>,
+    /// Their network has fallen behind.
+    pub late: Arc<AtomicBool>,
 }
 impl Link for Ear {
     fn is_open(&self) -> bool {
@@ -33,6 +54,9 @@ impl Link for Ear {
     }
     fn waiting(&self) -> usize {
         0
+    }
+    fn is_late(&self) -> bool {
+        self.late.load(Relaxed)
     }
     fn send(&self, text: String) {
         self.got.lock().unwrap().push(text);

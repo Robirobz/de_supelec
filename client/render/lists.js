@@ -1,9 +1,11 @@
 // The panels of the student lists in the corridor of the clubs, and the lipdub screen in the opposite one.
 import * as THREE from '/vendor/three.module.js';
-import { pictureSentOnce } from './memory.js';
+import { paper, pictureSentOnce } from './memory.js';
+import { arrived, isCut, cutOrWrong } from './packed.js';
 import { LISTS, PANELS, PANEL_HEAD, SCREEN, yearsOf } from '/shared/lists.js';
 
 const INK = '#1d2430', PAPER = '#f6f3ea', GOLD = '#e2a92b', GREY = '#8b9099', NAVY = '#16233f';
+const NEAR = 1700; // from the south hall
 const FONT = '"DejaVu Sans", Arial, sans-serif';
 const logoUrl = (id) => `/client/assets/listes/${id}.webp`;
 
@@ -36,7 +38,7 @@ function drawList(c, id, tag, x, y, w, h, logos) {
   if (tag) { c.fillStyle = color; c.fillRect(x, y, 7, 3.4); write(c, tag, x + 3.5, y + 1.85, 2.5, 6, '#fff'); }
   const picture = logo && logos.get(id), [bx, by, bw, bh] = flat ? [x + 1, y + 3.8, w - 2, h - 4.4] : [x + 1, y + 4, w - 2, h - 9.5];
   if (picture) {
-    const k = Math.min(bw / picture.naturalWidth, bh / picture.naturalHeight), pw = picture.naturalWidth * k, ph = picture.naturalHeight * k;
+    const k = Math.min(bw / picture.width, bh / picture.height), pw = picture.width * k, ph = picture.height * k;
     c.drawImage(picture, bx + (bw - pw) / 2, by + (bh - ph) / 2, pw, ph);
   }
   if (flat) { if (!picture) write(c, name, x + w / 2, y + h / 2 + 1.4, 4.6, w - 3, INK); }
@@ -62,7 +64,7 @@ function drawPanel(c, panel, w, h, logos) {
   });
   if (all.length < panel.cols * panel.rows) { // the free place at the end
     const x = w - cw / 2, y = h - ch / 2;
-    write(c, 'Leurs chorées', x, y - 5, 4.6, cw - 6, NAVY);
+    write(c, 'Leurs chorés', x, y - 5, 4.6, cw - 6, NAVY);
     write(c, 'sont à revoir ici :', x, y + 0.5, 3.4, cw - 6, NAVY, false);
     write(c, 'vise une année', x, y + 5, 3.4, cw - 6, NAVY, false);
   }
@@ -95,11 +97,12 @@ function drawScreen(c, w, h) {
   c.strokeRect(1.5, 1.5, w - 3, h - 3);
 }
 
-// Hangs everything. light: smaller pictures for phones. The logos appear as they arrive.
+// Hangs everything. light: smaller pictures for phones. Gives what brings the logos, for a camera at some place: once near
+// enough to tell them apart.
 export function hangLists(group, anisotropy, light) {
   const scale = light ? 6 : 12, logos = new Map();
   const hang = ({ x, n, y: [y0, y1], z: [z0, z1] }, draw, glow) => {
-    const w = y1 - y0, h = z1 - z0, cv = document.createElement('canvas'), c = cv.getContext('2d');
+    const w = y1 - y0, h = z1 - z0, c = paper(1, 1), cv = c.canvas;
     const paint = () => {
       cv.width = Math.round(w * scale); cv.height = Math.round(h * scale);
       c.scale(scale, scale);
@@ -118,14 +121,24 @@ export function hangLists(group, anisotropy, light) {
     return () => { paint(); map.needsUpdate = true; };
   };
   hang(SCREEN, drawScreen, true);
-  for (const panel of PANELS) {
+  const far = PANELS.map((panel) => {
     const again = hang(panel, (c, w, h) => drawPanel(c, panel, w, h, logos));
     const ids = yearsOf(panel).flatMap(({ won, lost, open }) => open ?? [won, lost]).filter((id) => id && LISTS[id].logo);
-    Promise.all(ids.map(async (id) => {
-      const img = new Image();
-      img.src = logoUrl(id);
-      await img.decode();
-      logos.set(id, img);
-    })).catch((e) => console.warn('a list logo is missing', e)).then(again);
-  }
+    // tells whether the network was cut, to be asked again
+    return { panel, load: () => Promise.all(ids.map(async (id) => {
+      if (logos.has(id)) return;
+      const r = await arrived(fetch(logoUrl(id))); // an image tag would not tell a cut network from a file that is wrong
+      if (!r.ok) throw new Error(`${id}: ${r.status}`);
+      logos.set(id, await createImageBitmap(await arrived(r.blob())));
+    })).catch((e) => { cutOrWrong(e)('a list logo is missing', e); return isCut(e); }).finally(again) };
+  });
+  return (eye) => {
+    for (let i = far.length - 1; i >= 0; i--) {
+      const { panel: { x, y, z }, load } = far[i];
+      if (Math.hypot(eye.x - x, -eye.z - (y[0] + y[1]) / 2, eye.y - z[0]) < NEAR) {
+        const [panel] = far.splice(i, 1);
+        load().then((cut) => { if (cut) setTimeout(() => far.push(panel), 5000); });
+      }
+    }
+  };
 }

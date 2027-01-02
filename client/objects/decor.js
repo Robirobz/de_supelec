@@ -1,6 +1,6 @@
 // Lamps, pictures, plants, and what hangs on the walls.
 import { TAU } from './shape.js';
-import { C, WHITE, DARK, STEEL } from './colors.js';
+import { C, WHITE, DARK, STEEL, LEAF, LEAF2 } from './colors.js';
 import { pot } from './small.js';
 
 // Glass ball hanging from the ceiling (z = 0). look: length of the cord.
@@ -64,6 +64,17 @@ function darts(m, r) {
 
 function plant(m, r) { pot(m, r, 0, 0, 0, 1.5); }
 
+// Tall plant of an indoor bed: long leaves that fall back. look: its height.
+function tropical(m, r, look = '74') {
+  const tall = Number(look), n = 11;
+  m.use(C.bardark); m.tube([[0, 0, 0], [(r() - 0.5) * 5, (r() - 0.5) * 5, tall * 0.55]], 1.1, 6);
+  for (let i = 0; i < n; i++) {
+    const a = i * 2.4 + r() * 0.5, from = tall * (0.14 + (0.44 * i) / n), long = tall * (0.34 + r() * 0.16), rise = tall * (0.16 + (0.3 * i) / n), wide = tall * (0.05 + r() * 0.035), dx = Math.cos(a), dy = Math.sin(a);
+    m.use(i % 3 ? LEAF : LEAF2);
+    m.sheet((u, v) => { const k = (u - 0.5) * 2 * wide * Math.sin(Math.PI * Math.min(1, 0.12 + v * 0.88)) ** 0.7, o = v * long; return [dx * o - dy * k, dy * o + dx * k, from + rise * Math.sin(v * 2.3) - Math.abs(k) * 0.25]; }, 2, 5, { both: true });
+  }
+}
+
 // Against a wall at +y, under a window. look: width.
 function radiator(m, r, look = '60') {
   const w = look / 2;
@@ -77,6 +88,8 @@ function radiator(m, r, look = '60') {
 function bin(m, r) {
   m.use(DARK); m.turn([0, 0, 0], [[0, 0], [4.4, 0], [5.6, 13], [5.8, 13.2], [5.3, 13.2], [4.2, 0.6]], 24);
   m.use(C.paper); for (let i = 0; i < 6; i++) { const a = r() * TAU, d = r() * 2.8; m.block([Math.cos(a) * d - 1.8, Math.sin(a) * d - 1.8, 9 + i * 0.7], [Math.cos(a) * d + 1.8, Math.sin(a) * d + 1.8, 12.4 + i * 0.6], 1.2, { fine: 1, swell: [0.5, 0.3, 0.4] }); }
+  // and those that missed it
+  for (let i = 0, n = Math.floor(r() * 3.4); i < n; i++) { const a = r() * TAU, d = 7.5 + r() ** 2 * 13, x = Math.cos(a) * d, y = Math.sin(a) * d, k = 0.9 + r() * 0.5; m.use(C[r() < 0.75 ? 'paper' : 'card']); m.block([x - k, y - k, 0], [x + k, y + k, k * 1.8], k * 0.7, { fine: 1, swell: [0.3, 0.2, 0.3] }); }
 }
 
 export default {
@@ -86,6 +99,7 @@ export default {
   frame: { name: 'Tableau encadré', on: 'hung', looks: [''], draw: frame },
   posters: { name: 'Posters', on: 'hung', looks: [''], draw: posters },
   darts: { name: 'Fléchettes', on: 'hung', looks: [''], draw: darts },
+  tropical: { name: 'Grande plante de bac', on: 'floor', looks: ['74', '60', '88'], draw: tropical },
   plant: { name: 'Plante en pot', on: 'floor', looks: [''], draw: plant },
   radiator: { name: 'Radiateur', on: 'wall', looks: ['34', '60'], draw: radiator },
   bin: { name: 'Corbeille', on: 'floor', looks: [''], draw: bin },

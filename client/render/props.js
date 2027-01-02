@@ -1,10 +1,13 @@
 // What hangs on the walls of the school: notice boards, posters, evacuation plans, extinguishers, switches, and exit
-// signs over the doors. Their places are found by looking for bare stretches of wall. Invented content only.
+// signs over the ways out. Their places are found by looking for bare stretches of wall. Invented content only.
 import { FACE_INTS, FACE_FLOATS } from '/shared/mapdata.js';
 import { baseTextureName } from './textures.js';
+import { paper as blank } from './memory.js';
 
 const WALLS = new Set(['murrouge', 'murorange', 'murvert', 'murblanc', 'fifties_wall03', 'generic99', 'generic102b', 'c1a4_silo2b', 'bib_panel', 'rez_white', 'cstrike_ca2st', 'c1a0_labglu']);
-const DOORS = new Set(['c1a1_dr1b', 'c1a3firedr01', 'core_urban_090']);
+// The two entrances of the school stand open, without a door to tell where they are: middle of the sign on the lintel, and
+// the way it looks.
+const ENTRANCES = [[1181.5, 3956, 349, 0, -1], [51, -1768, 352, 0, 1]];
 
 // Pictures of the sheet: x, y, w, h in a 1024 x 1024 canvas.
 const SHEET = {
@@ -19,9 +22,7 @@ function rng(seed) {
 }
 
 export function propsSheet() {
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = 1024;
-  const c = cv.getContext('2d'), r = rng(404);
+  const c = blank(1024, 1024), r = rng(404);
   const font = (px, bold = true) => { c.font = `${bold ? 'bold ' : ''}${px}px "DejaVu Sans", Arial, sans-serif`; };
   const inside = (id, draw) => { const [x, y, w, h] = SHEET[id]; c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); c.translate(x, y); draw(w, h); c.restore(); };
   const lines = (x, y, w, n, step, color = 'rgba(40,40,44,0.6)') => { c.fillStyle = color; for (let i = 0; i < n; i++) c.fillRect(x, y + i * step, w * (0.6 + r() * 0.4), Math.max(1, step * 0.3)); };
@@ -70,7 +71,7 @@ export function propsSheet() {
     c.strokeStyle = '#fff'; c.lineWidth = 11; c.lineCap = 'round';
     c.beginPath(); c.arc(132, 30, 6, 0, 7); c.stroke();
     c.beginPath(); c.moveTo(126, 50); c.lineTo(112, 74); c.lineTo(132, 88); c.lineTo(126, 106); c.moveTo(112, 74); c.lineTo(92, 100); c.moveTo(126, 52); c.lineTo(150, 66); c.moveTo(122, 52); c.lineTo(98, 62); c.stroke();
-    c.fillStyle = '#fff'; c.beginPath(); c.moveTo(20, 64); c.lineTo(48, 40); c.lineTo(48, 56); c.lineTo(76, 56); c.lineTo(76, 72); c.lineTo(48, 72); c.lineTo(48, 88); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.moveTo(48, 94); c.lineTo(22, 64); c.lineTo(40, 64); c.lineTo(40, 34); c.lineTo(56, 34); c.lineTo(56, 64); c.lineTo(74, 64); c.fill();
   });
   inside('fire', (w, h) => {
     c.fillStyle = '#c4161c'; c.fillRect(0, 0, w, h); c.strokeStyle = '#fff'; c.lineWidth = 5; c.strokeRect(6, 6, w - 12, h - 12);
@@ -82,7 +83,7 @@ export function propsSheet() {
     for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) if (r() < 0.75) { c.fillStyle = ['#cfe0f2', '#f4dcc0', '#d6eccb', '#efcfd4'][Math.floor(r() * 4)]; c.fillRect(40 + i * 71, 38 + j * 36, 66, 32); lines(46 + i * 71, 46 + j * 36, 50, 3, 7); }
     c.strokeStyle = '#55585c'; c.lineWidth = 6; c.strokeRect(0, 0, w, h);
   });
-  return cv;
+  return c.canvas;
 }
 
 // picture(face, centre, width, height, axes, [u0, v0, u1, v1], glows), box and disc: see world.js.
@@ -125,11 +126,15 @@ export function hangProps(map, { picture, box, disc, clear, taken, colors }) {
   };
   let turn = 0;
   for (const f of walls) {
-    const floor = floorOf(f), outdoors = f.name === 'rez_white';
-    if (floor === undefined || outdoors) continue;
+    const floor = floorOf(f);
+    if (floor === undefined || f.name === 'rez_white') continue;
+    // nor in the open air: no room is that high
+    const mid = place(f, (f.a0 + f.a1) / 2, floor + 62, 30);
+    if (clear(mid, [mid[0], mid[1], mid[2] + 500])) continue;
     const r = rng(f.fi * 7 + 3), eye = floor + 62;
     for (let a = f.a0 + 50 + r() * 60; a < f.a1 - 25; a += 120 + r() * 170) {
-      const kind = turn++ % 7, c = place(f, a, eye);
+      const kind = turn++ % 7, c = place(f, a, eye), front = place(f, a, eye, 4);
+      if (clear(front, [front[0], front[1], front[2] + 500])) continue; // a wall may go on outside past the end of its room
       if (kind === 0 && bare(f, a, eye, 84, 54)) { flat(f, turn % 2 ? 'board' : 'board2', a, eye, 80, 50, colors.steel); taken.push([...c, 60]); }
       else if (kind === 1 || kind === 5) { // extinguisher under its sign, evacuation plan beside it
         if (!bare(f, a, floor + 45, 34, 74)) continue;
@@ -151,7 +156,7 @@ export function hangProps(map, { picture, box, disc, clear, taken, colors }) {
         part(3.9, 0, 3.4, [0.6, 1.8, 0.6], colors.black); // nozzle
         part(0, -3.4, 10, [1.6, 5, 0.8], colors.steel); // wall bracket
         flat(f, 'fire', a, floor + 72, 9, 9);
-        if (bare(f, a + 22, eye, 22, 18)) flat(f, 'plan', a + 22, eye, 20, 14.4, colors.white);
+        if (bare(f, a + 22, eye, 22, 18)) flat(f, 'plan', a + 22, eye, 20, 14.4, colors.steel); // white paper on a white wall: its frame shows it
         taken.push([...c, 45]);
       } else if (kind === 3 && bare(f, a, eye, 44, 28)) { flat(f, 'timetable', a, eye, 40, 22.4, colors.steel); taken.push([...c, 40]); }
       else if (kind !== 6) {
@@ -166,17 +171,24 @@ export function hangProps(map, { picture, box, disc, clear, taken, colors }) {
       box(f.fi, place(f, a, z, 0.7), [0.9, 1.1, 0.25], axes(f), colors.white);
     }
   }
-  // lit exit sign on the wall above each door
+  // Lit exit signs, only where one really gets out: never over a door that stays shut, or that leads to another room.
+  const exit = (f, a, z, d) => {
+    box(f.fi, place(f, a, z, d + 1.3), [8.6, 4.6, 1.3], axes(f), colors.white);
+    picture(f.fi, place(f, a, z, d + 2.75), 16, 8, axes(f), uv('exit'), true);
+  };
+  for (const [x, y, z, nx, ny] of ENTRANCES) {
+    const a = x * -ny + y * nx, f = [...walls, ...small].find((o) => o.n[0] * nx + o.n[1] * ny > 0.99 && Math.abs(o.d - x * nx - y * ny) < 0.5 && o.a0 < a && o.a1 > a && o.z0 < z && o.z1 > z);
+    if (f) exit(f, a, z, 0);
+  }
+  const openAir = (p) => clear(p, [p[0], p[1], p[2] + 500]), signed = new Set();
   for (const f of small) {
-    const w = f.a1 - f.a0;
-    if (!DOORS.has(f.name) || w < 30 || w > 100 || f.z1 - f.z0 < 85 || f.z1 - f.z0 > 130) continue;
+    const door = leaves.get(f.fi), key = door + side(f.n);
+    if (door === undefined || signed.has(key) || f.a1 - f.a0 < 30) continue;
+    signed.add(key);
     // one sign for the two leaves of a door
-    const pair = leaves.has(f.fi) ? small.filter((o) => leaves.get(o.fi) === leaves.get(f.fi) && side(o.n) === side(f.n) && o.a1 - o.a0 > 30) : [f];
-    if (pair[0] !== f) continue;
-    const a = (Math.min(...pair.map((o) => o.a0)) + Math.max(...pair.map((o) => o.a1))) / 2, z = f.z1 + 11, on = [0.5, 1.5, 3, 5].find((d) => !clear(place(f, a, z, 6), place(f, a, z, -d)));
-    const at = pair[1] ? f.a0 + 8 : a; // on the leaf, not in the gap between two
-    if (on === undefined || !clear(place(f, a, z, 6), place(f, a, z, 30)) || clear(place(f, at, f.z0 + 40, 0.2), place(f, at, f.z0 + 40, -9))) continue;
-    box(f.fi, place(f, a, z, -on + 1.3), [8.6, 4.6, 1.3], axes(f), colors.white);
-    picture(f.fi, place(f, a, z, -on + 2.75), 16, 8, axes(f), uv('exit'), true);
+    const pair = small.filter((o) => leaves.get(o.fi) === door && side(o.n) === side(f.n)), z = f.z1 + 11;
+    const a = (Math.min(...pair.map((o) => o.a0)) + Math.max(...pair.map((o) => o.a1))) / 2;
+    if (openAir(place(f, a, f.z0 + 40, 30)) || !openAir(place(f, a, f.z0 + 40, -30))) continue;
+    for (let d = 20; d > -8; d -= 0.5) if (!clear(place(f, a, z, 30), place(f, a, z, d))) { exit(f, a, z, d); break; }
   }
 }

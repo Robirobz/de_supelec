@@ -1,0 +1,112 @@
+/* The « Trophée Ricard ». Everything is in .relais, which covers the picture and takes every touch. */
+.relais { position: fixed; inset: 0; z-index: 5; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; overflow: hidden; cursor: pointer;
+  --top: max(12px, env(safe-area-inset-top)); --left: max(12px, env(safe-area-inset-left)); --right: max(12px, env(safe-area-inset-right)); --bottom: max(24px, env(safe-area-inset-bottom)); }
+.relais > * { position: absolute; }
+.relais > :not(button, .end, .lesson) { pointer-events: none; }
+.relais, .relais button { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+
+.relais .leave { top: var(--top); left: var(--left); width: 44px; height: 44px; padding: 0; border-radius: 50%; background: rgba(13, 15, 18, .62); font-size: 18px; }
+
+.relais .track { left: 50%; bottom: max(6px, env(safe-area-inset-bottom)); transform: translateX(-50%); }
+
+/* Both teams one over the other, glass under glass: who is ahead shows at a glance. */
+.relais .board { top: var(--top); left: 50%; transform: translateX(-50%); display: grid; gap: 4px; padding: 7px 12px; border-radius: 10px; background: rgba(13, 15, 18, .68); }
+.relais .strip { display: grid; grid-template-columns: minmax(40px, 118px) auto 64px; align-items: center; gap: 9px; }
+.relais .strip.theirs { opacity: .78; }
+.relais .name { font-size: 13px; line-height: 1; text-align: right; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #c9ccd1; }
+.relais .mine .name { color: var(--text); font-weight: 700; }
+.relais .strip .row { display: flex; align-items: flex-end; gap: 5px; }
+.relais .strip i { position: relative; width: 17px; height: 23px; border: 1.5px solid rgba(255, 255, 255, .6); border-top: 0; border-radius: 0 0 4px 4px; overflow: hidden; }
+.relais .strip.theirs i { height: 17px; }
+.relais .strip u { position: absolute; left: 0; right: 0; bottom: 0; background: #ecd98a; }
+.relais .strip i.now { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+.relais .strip i.empty { opacity: .45; }
+.relais .pace { font-size: 14px; line-height: 1; font-weight: 800; white-space: nowrap; color: #9aa0a8; transform-origin: left center; }
+.relais .pace.fast { color: var(--accent); }
+.relais .pace.up { animation: relais-up .5s cubic-bezier(.2, 1.6, .4, 1); }
+.relais .pace.down { animation: relais-down .6s; }
+@keyframes relais-up { from { transform: scale(1.9); color: #fff; } }
+@keyframes relais-down { from { transform: translateY(-5px); color: #ff8d7e; } }
+
+.relais .turn { top: calc(var(--top) + 76px); left: 50%; transform: translateX(-50%); padding: 7px 14px; border-radius: 18px; background: rgba(13, 15, 18, .62); font-weight: 700; white-space: nowrap; }
+.relais .turn:empty { display: none; }
+.relais .turn.me { background: var(--accent); color: #1b1404; }
+
+.relais .word { left: 0; right: 0; top: 40%; text-align: center; opacity: 0; transition: opacity .2s; text-shadow: 0 2px 10px rgba(0, 0, 0, .8), 0 0 3px rgba(0, 0, 0, .8); }
+.relais .word.on { opacity: 1; animation: relais-word .28s cubic-bezier(.2, 1.6, .4, 1); }
+.relais .word b { display: block; font-size: 34px; line-height: 1.1; font-weight: 900; }
+.relais .word span { font-size: 16px; font-weight: 600; }
+.relais .word.kept b { color: var(--accent); }
+.relais .word.missed b { color: #ff8d7e; }
+@keyframes relais-word { from { transform: scale(.6); } }
+
+.relais .hint { left: var(--left); bottom: var(--bottom); padding: 8px 16px; border-radius: 18px; background: rgba(13, 15, 18, .62); color: var(--text); font-size: 14px; font-weight: 600; white-space: nowrap; }
+
+.relais .lesson { left: 50%; transform: translateX(-50%); top: var(--top); width: min(560px, calc(100% - 150px)); display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 18px; border-radius: 14px; background: rgba(13, 15, 18, .82); }
+.relais .lesson p { flex: 1; margin: 0; font-size: 17px; line-height: 1.3; font-weight: 700; }
+.relais .lesson .skip { min-height: 44px; }
+
+.relais .end { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 340px; padding: 16px 20px 14px; border-radius: 14px; background: rgba(13, 15, 18, .88); border: 1px solid var(--line); text-align: center; cursor: default; animation: relais-end .25s; }
+@keyframes relais-end { from { opacity: 0; } }
+.relais .end h2 { margin: 0 0 6px; font-size: 20px; line-height: 1.25; text-wrap: balance; }
+.relais .end.won h2 { color: var(--accent); }
+.relais .end p { margin: 0; font-size: 14px; }
+.relais .end .quest { margin-bottom: 4px; color: var(--accent); }
+.relais .end .wait { color: var(--accent); text-wrap: balance; }
+.relais .end .wait:empty { display: none; }
+.relais .levels { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; }
+.relais .levels button { min-width: 52px; min-height: 44px; padding: 0; font-weight: 700; }
+.relais .levels button.chosen { background: rgba(240, 185, 58, .2); border-color: var(--accent); color: var(--accent); }
+.relais .friends { min-height: 44px; margin: 10px 0 6px; }
+.relais small { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.relais small.tip { font-size: 13.5px; color: var(--accent); white-space: normal; }
+.relais .again { right: calc(var(--right) + 12px); bottom: var(--bottom); width: 200px; height: 56px; font-size: 19px; border-radius: 12px; }
+
+.relais .veil { inset: 0; display: grid; place-items: center; background: #0d0f12; font-size: 18px; font-weight: 700; opacity: 0; transition: opacity .3s; }
+.relais .veil.on { opacity: 1; transition: none; }
+
+/* on a small phone the button of the next race is beside the panel, not on it */
+@media (orientation: landscape) and (max-width: 800px) { .relais .end { left: calc(50% - 72px); } .relais small { white-space: normal; } }
+@media (orientation: landscape) and (max-width: 640px) { .relais .end { left: calc(50% - 66px); } .relais .again { width: 158px; } }
+@media (orientation: portrait) {
+  .relais .board { top: calc(var(--top) + 52px); }
+  .relais .turn { top: calc(var(--top) + 118px); }
+  .relais .lesson { width: calc(100% - 24px); top: calc(var(--top) + 52px); }
+  .relais .end { width: 330px; top: 42%; }
+  .relais .again { right: auto; left: 50%; margin-left: -150px; width: 300px; bottom: max(40px, calc(env(safe-area-inset-bottom) + 12px)); }
+}
+
+/* Lying, the glasses of both teams are counted in the corner under the left thumb: no face ever comes there, whoever drinks. */
+@media (orientation: landscape) {
+  .relais .board { top: auto; left: var(--left); bottom: max(6px, env(safe-area-inset-bottom)); transform: none; gap: 5px; padding: 6px; }
+  .relais .strip { grid-template-columns: 26px auto 20px; gap: 5px; }
+  .relais .strip .row { gap: 2px; }
+  .relais .strip i, .relais .strip.theirs i { width: 8px; height: 13px; border-width: 1px; border-radius: 0 0 2px 2px; }
+  .relais .name { font-size: 0; text-align: left; overflow: visible; }
+  .relais .name::before { content: 'NOUS'; font-size: 9px; font-weight: 800; }
+  .relais .theirs .name::before { content: 'EUX'; }
+  .relais .pace { font-size: 0; }
+  .relais .pace::before { content: attr(data-n); font-size: 13px; }
+  .relais .turn { top: var(--top); }
+}
+@media (orientation: landscape) and (max-width: 700px) {
+  .relais .strip { grid-template-columns: auto 18px; gap: 4px; }
+  .relais .name { display: none; }
+  .relais .strip i, .relais .strip.theirs i { width: 7px; }
+  .relais .strip .row { gap: 1px; }
+  .relais .board { padding: 5px; }
+}
+
+/* The duel: one half of the picture each, and over the seam what is left in both glasses, nothing else. */
+.relais::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(50% - 2px); width: 4px; background: linear-gradient(90deg, #7d6526, #f6dfa0 45%, #d8b04a); box-shadow: 0 0 16px rgba(0, 0, 0, .7); transform: scaleY(0); pointer-events: none; }
+.relais.duel::before { transform: none; transition: transform .22s cubic-bezier(.2, .9, .3, 1); }
+.relais.duel .board { top: var(--top); bottom: auto; left: 50%; transform: translateX(-50%); grid-template-columns: 52px 52px; justify-items: center; gap: 0 10px; padding: 8px 10px 7px; background: rgba(13, 15, 18, .78); animation: relais-up .4s cubic-bezier(.2, 1.4, .4, 1); }
+.relais.duel .board::after { content: 'DERNIER VERRE'; grid-column: 1 / -1; margin-top: 6px; font-size: 10px; line-height: 1; font-weight: 800; letter-spacing: .08em; color: var(--accent); }
+.relais.duel .strip { grid-template-columns: auto; justify-items: center; gap: 6px; opacity: 1; }
+.relais.duel .strip i { display: none; }
+.relais.duel .strip i.now, .relais.duel .strip.theirs i.now { display: block; width: 34px; height: 46px; border-width: 2px; border-radius: 0 0 7px 7px; box-shadow: none; }
+.relais.duel .strip.theirs i.now { border-color: rgba(255, 255, 255, .75); }
+.relais.duel .name { display: block; max-width: 52px; }
+.relais.duel .name::before { font-size: 10px; }
+.relais.duel .pace { display: none; }
+.relais.duel .turn { top: calc(var(--top) + 104px); } /* under the two glasses, not on them */

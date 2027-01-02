@@ -67,8 +67,12 @@ export function nextShot(st, pitch, yaw) {
 
 // ------------------------------------------------------------------ auto-fire
 
-const REACTION = 0.13;   // seconds on target before the first shot: a mouse player still wins a clean duel
-const FORGET = 0.25;     // seconds off target after which the reaction delay applies again
+// Seconds on target before the first shot: a mouse player still wins a clean duel. From afar a bullet goes where the
+// crosshair is, so passing over somebody must not be enough: the thumb has to stay on them, longer with a sniper rifle.
+const REACTION = 0.13, REACTION_FAR = 0.35, REACTION_SNIPER = 0.5;
+const FAR = 900;
+// Seconds off target after which that delay applies again, in delays: a thumb that follows a runner slips off now and then.
+const FORGET = 2;
 const KNIFE_REACH = 44;
 const CLOSE = 250;       // point-blank: fire whatever the stance
 
@@ -78,10 +82,15 @@ const PISTOL_PACE = { glock: 0.34, usp: 0.32, deagle: 0.42 };
 // Rounds per burst for automatic weapons. Up close, recoil lifting the aim off the target is what stops the spray.
 function burstLength(dist) { return dist < 500 ? Infinity : dist < 1000 ? 5 : 3; }
 
+export function reactionTime(def, dist) {
+  const far = def.kind === 'sniper' ? REACTION_SNIPER : REACTION_FAR;
+  return REACTION + (far - REACTION) * clamp((dist - CLOSE) / (FAR - CLOSE), 0, 1);
+}
+
 export class AutoFire {
   constructor() { this.reset(); }
 
-  reset() { this.onTarget = 0; this.offTarget = Infinity; this.resting = false; }
+  reset() { this.onTarget = 0; this.offTarget = Infinity; this.delay = REACTION; this.target = null; this.resting = false; }
 
   // Call once per command. st: predicted state before the command; hit: targetOnRay() result.
   // Returns true when the trigger should be pulled for this command.
@@ -90,12 +99,17 @@ export class AutoFire {
     if (st.shotsFired === 0) this.resting = false;
     if (!hit) {
       this.offTarget += TICK_DT;
-      if (this.offTarget > FORGET) this.onTarget = 0;
+      if (this.offTarget > FORGET * this.delay) this.onTarget = 0;
       return false;
     }
     this.offTarget = 0;
+    // The time spent on somebody does not count for another one far away.
+    if (hit.id !== this.target) this.onTarget = Math.min(this.onTarget, REACTION);
+    this.target = hit.id;
     this.onTarget += TICK_DT;
-    if (this.onTarget < REACTION || !def) return false;
+    if (!def) return false;
+    this.delay = reactionTime(def, hit.dist);
+    if (this.onTarget < this.delay) return false;
     if (def.id === 'knife') return hit.dist <= KNIFE_REACH;
     const time = st.time + TICK_DT; // the simulation advances its clock before looking at the trigger
     if (!def.clip || !item || item.clip <= 0 || st.reloadEnd || time < st.deployEnd || time < st.nextAttack) return false;

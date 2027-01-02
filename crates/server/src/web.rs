@@ -13,7 +13,9 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
-use football_server::{Football, Held, Visitor};
+use football_server::Football;
+use play_server::{Held, Visitor};
+use relay_server::Relay;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -23,6 +25,7 @@ use std::sync::Arc;
 pub struct Site {
     pub hub: Arc<Hub>,
     pub football: Football,
+    pub relay: Relay,
     pub files: Arc<Files>,
     pub root: PathBuf,
 }
@@ -39,7 +42,8 @@ pub fn router(site: Arc<Site>, accounts: Accounts) -> Router {
         .route("/local-models.bin", get(local_models))
         .fallback(file)
         .with_state(site.clone())
-        .merge(football_server::router(site.football.clone()))
+        .merge(play_server::router(site.football.clone()))
+        .merge(play_server::router(site.relay.clone()))
         .merge(account_routes::router(accounts.clone()))
         .layer(from_fn_with_state(accounts, identify))
         .layer(Extension(crowd.clone()))
@@ -48,9 +52,10 @@ pub fn router(site: Arc<Site>, accounts: Accounts) -> Router {
 }
 
 async fn health(State(site): State<Arc<Site>>, Extension(crowd): Extension<Crowd>) -> axum::Json<Value> {
-    let mut all = site.hub.health(site.football.matches());
+    let mut all = site.hub.health(site.football.matches() + site.relay.matches());
     all["connections"] = crowd.len().into();
     all["addresses"] = crowd.addresses().into();
+    all["version"] = site.files.version.as_str().into();
     axum::Json(all)
 }
 
@@ -72,12 +77,11 @@ async fn enter(
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let hub = site.hub.clone();
-    upgrade.max_message_size(MAX_MESSAGE).max_frame_size(MAX_MESSAGE).max_write_buffer_size(MAX_WRITTEN).on_upgrade(
-        async move |socket| {
-            connection::serve(socket, hub, visitor, headers).await;
-            drop(place);
-        },
-    )
+    upgrade
+        .max_message_size(MAX_MESSAGE)
+        .max_frame_size(MAX_MESSAGE)
+        .max_write_buffer_size(MAX_WRITTEN)
+        .on_upgrade(async move |socket| connection::serve(socket, hub, visitor, headers, place).await)
 }
 
 async fn file(State(site): State<Arc<Site>>, req: Request) -> Response {

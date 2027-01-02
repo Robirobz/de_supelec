@@ -63,6 +63,7 @@ export const WEAPON_LABEL = {
 
 export class Hud {
   constructor() {
+    window.addEventListener('resize', () => { this.measure(); this.fitChat(); });
     this.el = {
       hud: $('hud'), hp: $('hpVal'), armor: $('armorVal'), helmet: $('helmetIcon'), money: $('money'), timer: $('timer'),
       scoreT: $('scoreT'), scoreCT: $('scoreCT'), clip: $('clip'), reserve: $('reserve'), weapon: $('weaponName'),
@@ -198,7 +199,26 @@ export class Hud {
     }
     this.el.chatLog.append(row);
     while (this.el.chatLog.children.length > 8) this.el.chatLog.firstChild.remove();
+    this.fitChat();
     setTimeout(() => row.classList.add('fade'), 9000);
+  }
+
+  // On a phone in a match, the last lines that have room above the stick (style.css); the last four once the chat is open.
+  fitChat() {
+    const log = this.el.chatLog, rows = [...log.children];
+    for (const row of rows) row.classList.remove('over');
+    for (const row of rows.slice(0, -1)) {
+      if (log.scrollHeight <= log.clientHeight) break;
+      row.classList.add('over');
+    }
+  }
+
+  // Somewhere else: what was said and shown in the place one leaves stays there.
+  forget() {
+    this.el.chatLog.replaceChildren();
+    this.el.killfeed.replaceChildren();
+    this.el.center.parentElement.classList.remove('show');
+    this.centerUntil = 0;
   }
 
   progress(label, frac) {
@@ -248,7 +268,10 @@ export class Hud {
     if (el.textContent === text) return;
     el.textContent = text;
     el.className = label ? 'use' : '';
+    this.measure();
   }
+  // where it is, for what is drawn around it
+  measure() { this.hintBox = this.el.aim.className === 'use' ? this.el.aim.getBoundingClientRect() : null; }
 
   spectate(text) { this.el.spectate.textContent = text || ''; }
 
